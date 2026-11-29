@@ -148,9 +148,7 @@ Mechanisms a generic "listen to articles" or TTS app doesn't combine:
   recognized authors at `Clip2Pod/authors.json`, rip at
   `Clip2Pod/rip/config.json`. Logs capped at 200 entries each; atomic writes;
   panic hook writes `crash.log`.
-- **Licensing:** `clip2pod-core` is AGPL-3.0-only, `clip2pod-rip` is GPL-3.0-only.
-  AGPLv3 §13 permits the combination;
-  the whole binary is effectively AGPL-3.0.
+- **Licensing:** the app and both cores are AGPL-3.0-only.
 
 ## Brand Commitments
 
