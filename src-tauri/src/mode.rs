@@ -8,8 +8,9 @@
 //! lives.
 
 use crate::state::AppState;
+use crate::store;
+use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::io;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -38,7 +39,7 @@ pub trait Mode {
     /// Prepended to every event this mode emits: "" (narrate) or "rip:".
     const EVENT_PREFIX: &'static str;
     type Job: Serialize + Clone;
-    type LogEntry: Serialize + Clone;
+    type LogEntry: Serialize + DeserializeOwned + Clone;
 
     /// (is_processing, queued_count) from this mode's queue.
     fn lamp_counts(state: &AppState) -> (bool, usize);
@@ -47,9 +48,6 @@ pub trait Mode {
     fn cancel_queued(state: &AppState) -> Vec<Self::LogEntry>;
     /// Directory holding this mode's log.json.
     fn log_dir(state: &AppState) -> &Path;
-    fn append_log(dir: &Path, entry: Self::LogEntry) -> io::Result<()>;
-    fn load_log(dir: &Path) -> Vec<Self::LogEntry>;
-    fn clear_log_file(dir: &Path) -> io::Result<()>;
     fn log_title(entry: &Self::LogEntry) -> &str;
     /// Nudge this mode's worker to drain its queue.
     fn wake(state: &AppState);
@@ -86,7 +84,7 @@ pub trait Mode {
     fn log_and_emit<R: Runtime>(app: &AppHandle<R>, entry: Self::LogEntry) {
         let state = app.state::<AppState>();
         let dir = Self::log_dir(&state);
-        if let Err(e) = Self::append_log(dir, entry.clone()) {
+        if let Err(e) = store::append_log(dir, entry.clone()) {
             eprintln!("failed to append log in {}: {e}", dir.display());
         }
         let _ = app.emit(&Self::event("log-appended"), entry);
@@ -95,7 +93,7 @@ pub trait Mode {
     /// The log, newest first, filtered to titles containing `query`
     /// (case-insensitive); everything when `query` is blank.
     fn query_log(state: &AppState, query: &str) -> Vec<Self::LogEntry> {
-        let log = Self::load_log(Self::log_dir(state));
+        let log: Vec<Self::LogEntry> = store::load_log(Self::log_dir(state));
         if query.trim().is_empty() {
             return log;
         }
@@ -106,7 +104,7 @@ pub trait Mode {
     }
 
     fn clear_log(state: &AppState) -> Result<(), String> {
-        Self::clear_log_file(Self::log_dir(state)).map_err(|e| e.to_string())
+        store::clear_log(Self::log_dir(state)).map_err(|e| e.to_string())
     }
 
     /// Cancel every Queued job (the Processing one is untouched), log one
@@ -140,15 +138,6 @@ impl Mode for Narrate {
     fn log_dir(state: &AppState) -> &Path {
         &state.config_dir
     }
-    fn append_log(dir: &Path, entry: Self::LogEntry) -> io::Result<()> {
-        clip2pod_core::config::append_log(dir, entry)
-    }
-    fn load_log(dir: &Path) -> Vec<Self::LogEntry> {
-        clip2pod_core::config::load_log(dir)
-    }
-    fn clear_log_file(dir: &Path) -> io::Result<()> {
-        clip2pod_core::config::clear_log(dir)
-    }
     fn log_title(entry: &Self::LogEntry) -> &str {
         &entry.title
     }
@@ -176,15 +165,6 @@ impl Mode for Rip {
     }
     fn log_dir(state: &AppState) -> &Path {
         &state.rip_config_dir
-    }
-    fn append_log(dir: &Path, entry: Self::LogEntry) -> io::Result<()> {
-        clip2pod_rip::config::append_log(dir, entry)
-    }
-    fn load_log(dir: &Path) -> Vec<Self::LogEntry> {
-        clip2pod_rip::config::load_log(dir)
-    }
-    fn clear_log_file(dir: &Path) -> io::Result<()> {
-        clip2pod_rip::config::clear_log(dir)
     }
     fn log_title(entry: &Self::LogEntry) -> &str {
         &entry.title
@@ -225,6 +205,7 @@ mod tests {
         app.manage(AppState {
             config_dir: dir.to_path_buf(),
             config: Mutex::new(Default::default()),
+            settings: Mutex::new(Default::default()),
             authors: Mutex::new(Vec::new()),
             queue: Mutex::new(Default::default()),
             voices: Mutex::new(Vec::new()),

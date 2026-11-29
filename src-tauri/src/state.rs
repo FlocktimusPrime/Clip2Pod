@@ -1,3 +1,5 @@
+use crate::settings::Settings;
+use crate::store;
 use clip2pod_core::authors::AuthorEntry;
 use clip2pod_core::config::Config;
 use clip2pod_core::queue::Queue;
@@ -12,6 +14,8 @@ use tokio::sync::mpsc::UnboundedSender;
 pub struct AppState {
     pub config_dir: PathBuf,
     pub config: Mutex<Config>,
+    /// App-wide settings, in `config_dir/settings.json`.
+    pub settings: Mutex<Settings>,
     /// Recognized authors: gender remembered per author name, for pre-filling
     /// the MetaBar gender picker on future articles. Persisted separately
     /// (`authors.json`) since it's a distinct concern from `Config`.
@@ -33,7 +37,7 @@ pub struct AppState {
 
     // --- RIP mode (yt-dlp) ---
     /// `config_dir/rip/` — keeps the rip config.json and log.json out of the
-    /// narrate ones. Both cores' load/save take a dir, so no code overlap.
+    /// narrate ones.
     pub rip_config_dir: PathBuf,
     pub rip_config: Mutex<clip2pod_rip::config::Config>,
     pub rip_queue: Mutex<clip2pod_rip::queue::Queue>,
@@ -73,8 +77,15 @@ impl AppState {
 
     pub fn save_config(&self) {
         let cfg = self.config.lock().unwrap();
-        if let Err(e) = clip2pod_core::config::save_config(&self.config_dir, &cfg) {
+        if let Err(e) = store::save_json(&self.config_dir, store::CONFIG_FILE, &*cfg) {
             eprintln!("failed to save config: {e}");
+        }
+    }
+
+    pub fn save_settings(&self) {
+        let settings = self.settings.lock().unwrap();
+        if let Err(e) = settings.save(&self.config_dir) {
+            eprintln!("failed to save settings: {e}");
         }
     }
 
@@ -118,7 +129,7 @@ impl AppState {
 
     pub fn save_rip_config(&self) {
         let cfg = self.rip_config.lock().unwrap();
-        if let Err(e) = clip2pod_rip::config::save_config(&self.rip_config_dir, &cfg) {
+        if let Err(e) = store::save_json(&self.rip_config_dir, store::CONFIG_FILE, &*cfg) {
             eprintln!("failed to save rip config: {e}");
         }
     }

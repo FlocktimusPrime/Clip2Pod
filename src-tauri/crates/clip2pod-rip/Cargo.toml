@@ -7,7 +7,6 @@ description = "Clip2Pod Rip logic: config, queue, yt-dlp invocation, podcast fee
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 id3 = "1"
 dirs = "6"
 uuid = { version = "1", features = ["v4"] }
@@ -16,4 +15,5 @@ shell-words = "1"
 mp3-duration = "0.1"
 
 [dev-dependencies]
+serde_json = "1"
 tempfile = "3"
