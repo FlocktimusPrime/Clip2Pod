@@ -31,8 +31,9 @@
   });
 
   function cancel() {
+    if (!processing) return;
     cancelling = true;
-    api.cancelCurrent();
+    api.stopJob(processing.id);
   }
 
   async function retry(id: string) {

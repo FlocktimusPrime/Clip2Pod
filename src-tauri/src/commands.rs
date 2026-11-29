@@ -267,13 +267,12 @@ pub fn get_queue(state: State<AppState>) -> Vec<Job> {
     Narrate::jobs(&state)
 }
 
-/// Ask the worker to abort the in-flight render. Takes effect at the next
+/// Stop job `job_id` if it is still rendering; a no-op once it has finished,
+/// so a late click can't cancel the job after it. Takes effect at the next
 /// chunk boundary; the job then lands as Cancelled.
 #[tauri::command]
-pub fn cancel_current(state: State<AppState>) {
-    state
-        .cancel_flag
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+pub fn stop_job(state: State<AppState>, job_id: String) {
+    crate::worker::stop(&state.running, &job_id);
 }
 
 /// Re-render a job that Failed or was Cancelled, reusing its stored text,

@@ -25,9 +25,10 @@ pub struct AppState {
     pub voices: Mutex<Vec<VoiceInfo>>,
     /// Wakes the TTS worker when jobs are enqueued.
     pub wake_worker: UnboundedSender<()>,
-    /// Set by the Cancel command; the worker clears it before each job and the
+    /// (job id, cancel flag) for the render in flight, if any. Each job gets a
+    /// fresh flag, so a stop meant for one job can never cancel the next; the
     /// synth loop checks it between chunks.
-    pub cancel_flag: Arc<AtomicBool>,
+    pub running: Mutex<Option<(String, Arc<AtomicBool>)>>,
     /// Secret path segment shared by both LAN feeds (see feed.rs).
     pub feed_token: Mutex<String>,
     /// The LAN feed server while sharing is on (see feed::start / feed::stop).

@@ -53,7 +53,7 @@ export const getQueue = () => invoke<Job[]>("get_queue");
 
 export const clearPending = () => invoke<void>("clear_pending");
 
-export const cancelCurrent = () => invoke<void>("cancel_current");
+export const stopJob = (jobId: string) => invoke<void>("stop_job", { jobId });
 
 export const retryJob = (id: string) => invoke<void>("retry_job", { id });
 
