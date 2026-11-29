@@ -1,7 +1,8 @@
 use crate::mode::{Mode, Narrate};
+use crate::settings::Theme;
 use crate::state::AppState;
 use clip2pod_core::authors::{self, AuthorEntry};
-use clip2pod_core::config::{Config, LogEntry, Theme};
+use clip2pod_core::config::{Config, LogEntry};
 use clip2pod_core::junk::{self, JunkMatch};
 use clip2pod_core::naming;
 use clip2pod_core::queue::Job;
@@ -316,23 +317,18 @@ pub struct ConfigView {
 pub fn get_config(state: State<AppState>) -> ConfigView {
     // Read config fields in a scoped lock first: output_dir() takes the
     // config lock itself, and std Mutex is not reentrant.
-    let (prefix_c2p, author_gender, theme, start_minimized, launch_at_startup) = {
+    let (prefix_c2p, author_gender) = {
         let cfg = state.config.lock().unwrap();
-        (
-            cfg.prefix_c2p,
-            cfg.author_gender,
-            cfg.theme,
-            cfg.start_minimized,
-            cfg.launch_at_startup,
-        )
+        (cfg.prefix_c2p, cfg.author_gender)
     };
+    let settings = state.settings.lock().unwrap().clone();
     ConfigView {
         output_dir: state.output_dir().display().to_string(),
         prefix_c2p,
         author_gender,
-        theme,
-        start_minimized,
-        launch_at_startup,
+        theme: settings.theme,
+        start_minimized: settings.start_minimized,
+        launch_at_startup: settings.launch_at_startup,
     }
 }
 
@@ -400,14 +396,14 @@ pub fn merge_authors(state: State<AppState>, primary: String, other: String) {
 
 #[tauri::command]
 pub fn set_theme(state: State<AppState>, theme: Theme) {
-    state.config.lock().unwrap().theme = theme;
-    state.save_config();
+    state.settings.lock().unwrap().theme = theme;
+    state.save_settings();
 }
 
 #[tauri::command]
 pub fn set_start_minimized(state: State<AppState>, minimized: bool) {
-    state.config.lock().unwrap().start_minimized = minimized;
-    state.save_config();
+    state.settings.lock().unwrap().start_minimized = minimized;
+    state.save_settings();
 }
 
 #[tauri::command]
@@ -416,8 +412,8 @@ pub fn set_launch_at_startup(app: AppHandle, state: State<AppState>, enabled: bo
     let autolaunch = app.autolaunch();
     let result = if enabled { autolaunch.enable() } else { autolaunch.disable() };
     result.map_err(|e| e.to_string())?;
-    state.config.lock().unwrap().launch_at_startup = Some(enabled);
-    state.save_config();
+    state.settings.lock().unwrap().launch_at_startup = Some(enabled);
+    state.save_settings();
     Ok(())
 }
 
@@ -484,8 +480,8 @@ pub fn set_feed_sharing(app: AppHandle, on: bool) -> CmdResult<()> {
         crate::feed::stop(&app);
     }
     let state = app.state::<AppState>();
-    state.config.lock().unwrap().feed_lan = Some(on);
-    state.save_config();
+    state.settings.lock().unwrap().feed_lan = Some(on);
+    state.save_settings();
     Ok(())
 }
 

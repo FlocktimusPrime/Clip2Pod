@@ -6,7 +6,9 @@ mod mode;
 mod rip_commands;
 mod rip_worker;
 mod secret;
+mod settings;
 mod state;
+mod store;
 mod tray;
 mod worker;
 
@@ -30,24 +32,25 @@ pub fn run() {
     const HOTKEY: &str = "Ctrl+Alt+G";
     let config_dir = clip2pod_core::config::default_config_dir();
     install_panic_hook(config_dir.clone());
-    let mut config = clip2pod_core::config::load_config(&config_dir);
+    let config: clip2pod_core::config::Config = store::load_json(&config_dir, store::CONFIG_FILE);
+    let mut settings = settings::Settings::load(&config_dir);
     let authors = clip2pod_core::authors::load_authors(&config_dir);
     let cached_voices = config.cached_voices.clone();
-    let start_minimized = config.start_minimized;
-    let launch_at_startup = config.launch_at_startup;
+    let start_minimized = settings.start_minimized;
+    let launch_at_startup = settings.launch_at_startup;
     let (feed_token, had_feed_token) = secret::load_or_create(&config_dir, feed::TOKEN_FILE);
     // LAN sharing predates its toggle: an install that already had a feed
     // token keeps serving (its phone stays subscribed); a new one starts off.
-    let feed_lan = *config.feed_lan.get_or_insert(had_feed_token);
-    if let Err(e) = clip2pod_core::config::save_config(&config_dir, &config) {
-        eprintln!("failed to save config: {e}");
+    let feed_lan = *settings.feed_lan.get_or_insert(had_feed_token);
+    if let Err(e) = settings.save(&config_dir) {
+        eprintln!("failed to save settings: {e}");
     }
     let (capture_token, _) = secret::load_or_create(&config_dir, capture::TOKEN_FILE);
     let (wake_tx, wake_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // RIP mode: its own config/log subdir.
     let rip_config_dir = config_dir.join("rip");
-    let rip_config = clip2pod_rip::config::load_config(&rip_config_dir);
+    let rip_config = store::load_json(&rip_config_dir, store::CONFIG_FILE);
     let (rip_wake_tx, rip_wake_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // Intake, not generate: surface the window and let the frontend run
@@ -85,6 +88,7 @@ pub fn run() {
         .manage(AppState {
             config_dir,
             config: Mutex::new(config),
+            settings: Mutex::new(settings),
             authors: Mutex::new(authors),
             queue: Mutex::new(Default::default()),
             voices: Mutex::new(cached_voices),

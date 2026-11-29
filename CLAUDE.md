@@ -16,6 +16,10 @@ The shell (`src-tauri/src/`) wires both: one capture listener (`:4737`, routes b
 server (`:4738`, `/tts/*` + `/video/*`), two independent workers/queues. Rip config
 and log live in `<config dir>/Clip2Pod/rip/`, separate from the narrate ones.
 
+App-wide settings (theme, startup behaviour, LAN sharing) are the shell's
+`settings.json` (`src-tauri/src/settings.rs`). All config and log file I/O is
+`src-tauri/src/store.rs`; the mode crates define only the types.
+
 Captures require the paired extension: `/hello` HMAC challenge-response, then
 `X-Clip2Pod-Auth` on `/capture` (`extension/*/pairing.js` mirrors the Rust side;
 both test suites share one vector). The feed port is open only while LAN sharing
