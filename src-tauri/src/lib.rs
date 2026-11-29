@@ -7,6 +7,7 @@ mod rip_commands;
 mod rip_worker;
 mod secret;
 mod settings;
+mod shelf;
 mod state;
 mod store;
 mod tray;

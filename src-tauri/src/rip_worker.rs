@@ -202,7 +202,7 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<String, String> {
     }
 
     // yt-dlp doesn't write TLEN; measure so the feed carries durations.
-    clip2pod_rip::feed::ensure_durations(&dir);
+    clip2pod_rip::tagging::ensure_durations(&dir);
     Ok(if skipped {
         "already downloaded".into()
     } else {

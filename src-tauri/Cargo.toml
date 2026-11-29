@@ -29,6 +29,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 clip2pod-core = { path = "crates/clip2pod-core" }
 clip2pod-rip = { path = "crates/clip2pod-rip" }
+id3 = "1"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-clipboard-manager = "2"

@@ -18,7 +18,9 @@ and log live in `<config dir>/Clip2Pod/rip/`, separate from the narrate ones.
 
 App-wide settings (theme, startup behaviour, LAN sharing) are the shell's
 `settings.json` (`src-tauri/src/settings.rs`). All config and log file I/O is
-`src-tauri/src/store.rs`; the mode crates define only the types.
+`src-tauri/src/store.rs`; the mode crates define only the types. Each mode's
+episodes, feed XML and deletion go through `src-tauri/src/shelf.rs`; a mode
+crate only says how to read its own tags (`tagging::feed_description`).
 
 Captures require the paired extension: `/hello` HMAC challenge-response, then
 `X-Clip2Pod-Auth` on `/capture` (`extension/*/pairing.js` mirrors the Rust side;

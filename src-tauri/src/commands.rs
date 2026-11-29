@@ -1,4 +1,5 @@
 use crate::mode::{Mode, Narrate};
+use crate::shelf;
 use crate::settings::Theme;
 use crate::state::AppState;
 use clip2pod_core::authors::{self, AuthorEntry};
@@ -417,38 +418,20 @@ pub fn set_launch_at_startup(app: AppHandle, state: State<AppState>, enabled: bo
 /// How many mp3s the feed currently lists; feeds the delete confirmation.
 #[tauri::command]
 pub fn episode_count(state: State<AppState>) -> usize {
-    clip2pod_core::feed::scan_episodes(&state.output_dir()).len()
+    shelf::count::<Narrate>(&state)
 }
 
 /// Delete every mp3 the feed lists, except files reserved by queued or
 /// in-flight jobs (an active render must never lose its output mid-write).
 #[tauri::command]
 pub fn delete_all_episodes(state: State<AppState>) -> CmdResult<usize> {
-    let dir = state.output_dir();
-    let reserved: HashSet<String> =
-        state.queue.lock().unwrap().reserved_filenames().into_iter().collect();
-    let mut deleted = 0;
-    let mut failed = Vec::new();
-    for episode in clip2pod_core::feed::scan_episodes(&dir) {
-        if reserved.contains(&episode.filename) {
-            continue;
-        }
-        match std::fs::remove_file(dir.join(&episode.filename)) {
-            Ok(()) => deleted += 1,
-            Err(_) => failed.push(episode.filename),
-        }
-    }
-    if failed.is_empty() {
-        Ok(deleted)
-    } else {
-        Err(format!("deleted {deleted}, but could not delete: {}", failed.join(", ")))
-    }
+    shelf::delete_all::<Narrate>(&state)
 }
 
 /// Subscribe URL for the LAN podcast feed, shown in the Feed dialog.
 #[tauri::command]
 pub fn feed_url(state: State<AppState>) -> String {
-    crate::feed::subscribe_url("tts", &state.feed_token.lock().unwrap())
+    crate::feed::subscribe_url(Narrate::FEED, &state.feed_token.lock().unwrap())
 }
 
 /// New feed token for both feeds (narrate and rip share it): every subscribed

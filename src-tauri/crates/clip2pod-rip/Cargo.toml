@@ -3,7 +3,7 @@ name = "clip2pod-rip"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
-description = "Clip2Pod Rip logic: config, queue, yt-dlp invocation, podcast feed"
+description = "Clip2Pod Rip logic: config, queue, yt-dlp invocation, tags"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

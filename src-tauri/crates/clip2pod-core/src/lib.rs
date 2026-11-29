@@ -1,7 +1,6 @@
 pub mod authors;
 pub mod config;
 pub mod extract;
-pub mod feed;
 pub mod junk;
 pub mod naming;
 pub mod queue;

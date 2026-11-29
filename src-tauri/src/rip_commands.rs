@@ -4,12 +4,12 @@
 // side, which owns them app-wide.
 
 use crate::mode::{Mode, Rip};
+use crate::shelf;
 use clip2pod_rip::config::{LogEntry, LogStatus};
 use clip2pod_rip::cookies::CookieJar;
 use clip2pod_rip::queue::Job;
 use clip2pod_rip::ytdlp;
 use serde::Serialize;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
@@ -182,7 +182,7 @@ pub struct EpisodeView {
 
 #[tauri::command]
 pub fn rip_list_episodes(state: State<AppState>) -> Vec<EpisodeView> {
-    clip2pod_rip::feed::scan_episodes(&state.rip_output_dir())
+    shelf::scan::<Rip>(&state.rip_output_dir())
         .into_iter()
         .map(|e| EpisodeView {
             title: e.title,
@@ -195,67 +195,24 @@ pub fn rip_list_episodes(state: State<AppState>) -> Vec<EpisodeView> {
         .collect()
 }
 
-fn safe_episode_name(name: &str) -> CmdResult<()> {
-    if name.is_empty()
-        || name.contains('/')
-        || name.contains('\\')
-        || name.contains("..")
-        || !name.to_ascii_lowercase().ends_with(".mp3")
-    {
-        return Err("bad filename".into());
-    }
-    Ok(())
-}
-
 /// Delete one episode file; refuses names outside the flat mp3 namespace and
 /// files reserved by an in-flight job.
 #[tauri::command]
 pub fn rip_delete_episode(state: State<AppState>, filename: String) -> CmdResult<()> {
-    safe_episode_name(&filename)?;
-    let reserved = state.rip_queue.lock().unwrap().reserved_filenames();
-    if reserved.contains(&filename) {
-        return Err("that file is still being written".into());
-    }
-    std::fs::remove_file(state.rip_output_dir().join(&filename)).map_err(|e| e.to_string())
+    shelf::delete::<Rip>(&state, &filename)
 }
 
 /// Delete every mp3 the feed lists, except files reserved by queued or in-flight
 /// jobs. `cover.jpg` is never a candidate (not an mp3).
 #[tauri::command]
 pub fn rip_delete_all_episodes(state: State<AppState>) -> CmdResult<usize> {
-    let dir = state.rip_output_dir();
-    let reserved: HashSet<String> = state
-        .rip_queue
-        .lock()
-        .unwrap()
-        .reserved_filenames()
-        .into_iter()
-        .collect();
-    let mut deleted = 0;
-    let mut failed = Vec::new();
-    for episode in clip2pod_rip::feed::scan_episodes(&dir) {
-        if reserved.contains(&episode.filename) {
-            continue;
-        }
-        match std::fs::remove_file(dir.join(&episode.filename)) {
-            Ok(()) => deleted += 1,
-            Err(_) => failed.push(episode.filename),
-        }
-    }
-    if failed.is_empty() {
-        Ok(deleted)
-    } else {
-        Err(format!(
-            "deleted {deleted}, but could not delete: {}",
-            failed.join(", ")
-        ))
-    }
+    shelf::delete_all::<Rip>(&state)
 }
 
 /// Subscribe URL for the ripped-audio feed, shown in the Feed dialog.
 #[tauri::command]
 pub fn rip_feed_url(state: State<AppState>) -> String {
-    crate::feed::subscribe_url("video", &state.feed_token.lock().unwrap())
+    crate::feed::subscribe_url(Rip::FEED, &state.feed_token.lock().unwrap())
 }
 
 #[derive(Serialize)]
