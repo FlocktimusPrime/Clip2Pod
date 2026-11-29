@@ -13,7 +13,7 @@ pub enum JobStatus {
 }
 
 /// Live progress for a Processing job, updated from yt-dlp stdout.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct JobProgress {
     /// Download percent 0–100; None before the first progress line and
     /// during postprocessing.
