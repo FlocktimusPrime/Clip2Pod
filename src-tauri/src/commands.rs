@@ -408,10 +408,7 @@ pub fn set_start_minimized(state: State<AppState>, minimized: bool) {
 
 #[tauri::command]
 pub fn set_launch_at_startup(app: AppHandle, state: State<AppState>, enabled: bool) -> CmdResult<()> {
-    use tauri_plugin_autostart::ManagerExt;
-    let autolaunch = app.autolaunch();
-    let result = if enabled { autolaunch.enable() } else { autolaunch.disable() };
-    result.map_err(|e| e.to_string())?;
+    crate::settings::sync_autostart(&app, enabled)?;
     state.settings.lock().unwrap().launch_at_startup = Some(enabled);
     state.save_settings();
     Ok(())

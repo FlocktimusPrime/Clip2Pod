@@ -118,14 +118,7 @@ pub fn run() {
             // preference (covers manual removal, reinstalls, etc). Unanswered
             // (None) is left alone until the first-run prompt sets it.
             if let Some(launch_at_startup) = launch_at_startup {
-                use tauri_plugin_autostart::ManagerExt;
-                let autolaunch = app.autolaunch();
-                let result = if launch_at_startup {
-                    autolaunch.enable()
-                } else {
-                    autolaunch.disable()
-                };
-                if let Err(e) = result {
+                if let Err(e) = settings::sync_autostart(app.handle(), launch_at_startup) {
                     eprintln!("failed to sync autostart setting: {e}");
                 }
             }

@@ -4,6 +4,8 @@ use crate::store;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
+use tauri::{AppHandle, Runtime};
+use tauri_plugin_autostart::ManagerExt;
 
 const FILE: &str = "settings.json";
 
@@ -45,6 +47,24 @@ impl Settings {
     }
 }
 
+/// Make the OS startup entry match the setting.
+pub fn sync_autostart<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+    let autolaunch = app.autolaunch();
+    let result = if enabled {
+        autolaunch.enable()
+    } else {
+        // Windows errors on removing an entry that isn't there, so that is
+        // only a failure if autostart is still on.
+        autolaunch
+            .disable()
+            .or_else(|e| match autolaunch.is_enabled() {
+                Ok(false) => Ok(()),
+                _ => Err(e),
+            })
+    };
+    result.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +90,24 @@ mod tests {
 
         std::fs::write(&config, "{}").unwrap();
         assert_eq!(Settings::load(dir.path()).theme, Theme::Light);
+    }
+
+    #[test]
+    fn turning_autostart_off_when_never_on_succeeds() {
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+        use tauri_plugin_autostart::MacosLauncher;
+        let mut context = mock_context(noop_assets());
+        // The OS startup entry is keyed by app name; this one never exists, so
+        // the test changes nothing on the machine.
+        context.package_info_mut().name = "clip2pod-test-never-registered".into();
+        let app = mock_builder()
+            .plugin(tauri_plugin_autostart::init(
+                MacosLauncher::LaunchAgent,
+                None,
+            ))
+            .build(context)
+            .unwrap();
+        sync_autostart(app.handle(), false).unwrap();
     }
 
     #[test]
