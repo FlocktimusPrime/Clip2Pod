@@ -272,7 +272,7 @@ mod tests {
             queue: Mutex::new(Default::default()),
             voices: Mutex::new(Vec::new()),
             wake_worker,
-            cancel_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            running: Mutex::new(None),
             feed_token: Mutex::new(String::new()),
             feed_server: Mutex::new(None),
             capture_token: Mutex::new(String::new()),
