@@ -24,15 +24,14 @@
   );
   const pct = $derived(frac ? ` (${Math.round(frac * 100)}%)` : "");
 
-  let cancelling = $state(false);
-  // Cancel lands at the next chunk boundary; reset the label once the job clears.
-  $effect(() => {
-    if (!processing) cancelling = false;
-  });
+  // Cancel lands at the next chunk boundary, so the button says so until that
+  // job stops rendering; the next job gets a fresh button.
+  let stoppingId = $state<string | null>(null);
+  const cancelling = $derived(processing !== undefined && processing.id === stoppingId);
 
   function cancel() {
     if (!processing) return;
-    cancelling = true;
+    stoppingId = processing.id;
     api.stopJob(processing.id);
   }
 
