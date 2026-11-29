@@ -1,5 +1,6 @@
 // RIP mode background worker: drains the rip queue one URL at a time, spawning
-// yt-dlp and streaming its `--newline` progress to the frontend. Lamp, queue
+// yt-dlp and streaming its `--newline` progress to the frontend. What the
+// output means is `clip2pod_rip::run`; this file owns the process. Lamp, queue
 // and log events go through `mode::Rip` (prefixed `rip:`), and the yt-dlp
 // binary is whatever the user configured (defaults to `yt-dlp` on PATH).
 
@@ -7,9 +8,11 @@ use crate::mode::{Mode, Rip};
 use crate::state::AppState;
 use clip2pod_rip::cookies::CookieFile;
 use clip2pod_rip::queue::{Job, JobProgress};
-use clip2pod_rip::ytdlp::{build_args, parse_line, ProgressEvent};
+use clip2pod_rip::run::{failure_detail, stderr_tail, OutputReader, Update};
+use clip2pod_rip::ytdlp::build_args;
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -100,16 +103,7 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<String, String> {
 
     // stderr drains on its own thread so a full pipe can't deadlock the child.
     let stderr = child.stderr.take().expect("piped stderr");
-    let stderr_thread = std::thread::spawn(move || {
-        let mut tail: Vec<String> = Vec::new();
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            tail.push(line);
-            if tail.len() > 20 {
-                tail.remove(0);
-            }
-        }
-        tail
-    });
+    let stderr_thread = std::thread::spawn(move || stderr_tail(BufReader::new(stderr)));
 
     let stdout = child.stdout.take().expect("piped stdout");
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
@@ -118,35 +112,11 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<String, String> {
         *state.rip_running.lock().unwrap() = Some((job.id.clone(), child.clone()));
     }
 
-    let mut progress = JobProgress::default();
-    let mut skipped = false;
+    let mut output = OutputReader::default();
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        if line.contains("has already been downloaded") {
-            skipped = true;
-        }
-        match parse_line(&line) {
-            Some(ProgressEvent::Percent { percent, speed }) => {
-                // throttle: whole-percent steps are plenty for a progress bar
-                let step_changed = progress
-                    .percent
-                    .is_none_or(|p| (percent - p).abs() >= 1.0 || percent >= 100.0 && p < 100.0);
-                progress.percent = Some(percent);
-                progress.speed = speed;
-                progress.stage = Some("Downloading".into());
-                if step_changed {
-                    set_and_emit_progress(app, &job.id, progress.clone());
-                }
-            }
-            Some(ProgressEvent::Stage(stage)) => {
-                progress.stage = Some(stage);
-                progress.speed = None;
-                set_and_emit_progress(app, &job.id, progress.clone());
-            }
-            Some(ProgressEvent::Destination(name)) => {
-                let state = app.state::<AppState>();
-                state.rip_queue.lock().unwrap().set_filename(&job.id, &name);
-                Rip::emit_queue(app);
-            }
+        match output.line(&line) {
+            Some(Update::Progress(progress)) => set_and_emit_progress(app, &job.id, progress),
+            Some(Update::Filename(name)) => set_filename(app, &job.id, &name),
             None => {}
         }
     }
@@ -161,22 +131,10 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<String, String> {
     }
     let stderr_tail = stderr_thread.join().unwrap_or_default();
     if !status.success() {
-        // yt-dlp can echo cookie-file lines (values included) on a parse error.
-        let stderr_tail = match job.cookies.as_ref() {
-            Some(j) => clip2pod_rip::cookies::redact_lines(&stderr_tail, &j.0),
-            None => stderr_tail,
-        };
-        let detail = if stderr_tail.is_empty() {
-            format!("yt-dlp exited with {status}")
-        } else {
-            stderr_tail.join("\n")
-        };
-        return Err(detail);
+        let cookies = job.cookies.as_ref().map(|j| j.0.as_slice());
+        return Err(failure_detail(&status.to_string(), &stderr_tail, cookies));
     }
 
-    // yt-dlp keeps title punctuation (a title ending in "." gives "x..mp3", which
-    // the feed server refuses); rename to the same punctuation-free form narrate uses.
-    // Overwriting an existing target mirrors yt-dlp's own title-based dedupe.
     let name = {
         let state = app.state::<AppState>();
         let q = state.rip_queue.lock().unwrap();
@@ -185,29 +143,42 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<String, String> {
             .find(|j| j.id == job.id)
             .and_then(|j| j.filename.clone())
     };
-    if let Some(stem) = name.as_deref().and_then(|n| n.strip_suffix(".mp3")) {
-        let safe = clip2pod_core::naming::rss_safe_stem(stem);
-        if !safe.is_empty() && safe != stem {
-            let fixed = format!("{safe}.mp3");
-            std::fs::rename(dir.join(format!("{stem}.mp3")), dir.join(&fixed))
-                .map_err(|e| format!("cannot rename to {fixed}: {e}"))?;
-            let state = app.state::<AppState>();
-            state
-                .rip_queue
-                .lock()
-                .unwrap()
-                .set_filename(&job.id, &fixed);
-            Rip::emit_queue(app);
-        }
+    if let Some(fixed) = name
+        .as_deref()
+        .map(|n| rename_feed_safe(&dir, n))
+        .transpose()?
+        .flatten()
+    {
+        set_filename(app, &job.id, &fixed);
     }
 
     // yt-dlp doesn't write TLEN; measure so the feed carries durations.
     clip2pod_rip::tagging::ensure_durations(&dir);
-    Ok(if skipped {
-        "already downloaded".into()
-    } else {
-        String::new()
-    })
+    Ok(output.note())
+}
+
+fn set_filename(app: &AppHandle, id: &str, name: &str) {
+    let state = app.state::<AppState>();
+    state.rip_queue.lock().unwrap().set_filename(id, name);
+    Rip::emit_queue(app);
+}
+
+/// yt-dlp keeps title punctuation (a title ending in "." gives "x..mp3", which
+/// the feed server refuses); rename to the same punctuation-free form narrate
+/// uses. Returns the new name when it renamed. Overwriting an existing target
+/// mirrors yt-dlp's own title-based dedupe.
+fn rename_feed_safe(dir: &Path, name: &str) -> Result<Option<String>, String> {
+    let Some(stem) = name.strip_suffix(".mp3") else {
+        return Ok(None);
+    };
+    let safe = clip2pod_core::naming::rss_safe_stem(stem);
+    if safe.is_empty() || safe == stem {
+        return Ok(None);
+    }
+    let fixed = format!("{safe}.mp3");
+    std::fs::rename(dir.join(name), dir.join(&fixed))
+        .map_err(|e| format!("cannot rename to {fixed}: {e}"))?;
+    Ok(Some(fixed))
 }
 
 /// Single background worker: drains the queue one job at a time, sleeping
@@ -250,6 +221,29 @@ pub fn spawn(app: AppHandle, mut wake: UnboundedReceiver<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_feed_safe_strips_punctuation_and_leaves_safe_names() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("We_all_wish_the_ride..mp3"), b"x").unwrap();
+        assert_eq!(
+            rename_feed_safe(dir.path(), "We_all_wish_the_ride..mp3").unwrap(),
+            Some("We_all_wish_the_ride.mp3".into())
+        );
+        assert!(dir.path().join("We_all_wish_the_ride.mp3").exists());
+        assert!(!dir.path().join("We_all_wish_the_ride..mp3").exists());
+
+        std::fs::write(dir.path().join("Plain_Title.mp3"), b"x").unwrap();
+        assert_eq!(
+            rename_feed_safe(dir.path(), "Plain_Title.mp3").unwrap(),
+            None
+        );
+        assert_eq!(rename_feed_safe(dir.path(), "clip.webm").unwrap(), None);
+        assert!(
+            rename_feed_safe(dir.path(), "Gone!.mp3").is_err(),
+            "missing file"
+        );
+    }
 
     #[test]
     fn ytdlp_command_strips_appimage_env() {
