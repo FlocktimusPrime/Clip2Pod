@@ -291,9 +291,9 @@ RIP       video URL / extension
 | Component | Role |
 |---|---|
 | `src/` | SvelteKit 5 frontend — a shared header + tab shell over the NARRATE desk and the RIP list |
-| `src-tauri/src/` | Tauri 2 shell — tray, global hotkey, capture listener (`:4737`), feed server (`:4738`), two workers |
-| `src-tauri/crates/clip2pod-core/` | Narrate logic (AGPL-3.0) — extraction, cleaning, TTS, voice cycling, tagging, feed |
-| `src-tauri/crates/clip2pod-rip/` | Rip logic (AGPL-3.0) — yt-dlp arg building, progress parsing, feed |
+| `src-tauri/src/` | Tauri 2 shell — tray, global hotkey, capture listener (`:4737`), feed server (`:4738`) and each mode's episode shelf (scan, RSS, deletion), two workers |
+| `src-tauri/crates/clip2pod-core/` | Narrate logic (AGPL-3.0) — extraction, cleaning, TTS, voice cycling, tagging |
+| `src-tauri/crates/clip2pod-rip/` | Rip logic (AGPL-3.0) — yt-dlp arg building, progress parsing, tags |
 | `extension/` | Manifest V3 browser extension (Chrome + Firefox) — posts the rendered page, plus a mode hint |
 
 Narration uses **Microsoft Edge's neural TTS service** (via

@@ -11,7 +11,8 @@ use crate::state::AppState;
 use crate::store;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -51,6 +52,22 @@ pub trait Mode {
     fn log_title(entry: &Self::LogEntry) -> &str;
     /// Nudge this mode's worker to drain its queue.
     fn wake(state: &AppState);
+
+    /// First path segment of this mode's feed URL.
+    const FEED: &'static str;
+    const CHANNEL_TITLE: &'static str;
+    const CHANNEL_DESCRIPTION: &'static str;
+    /// Cover art path under the feed, and its media type.
+    const COVER_FILE: &'static str;
+    const COVER_TYPE: &'static str;
+    /// The folder holding this mode's episodes.
+    fn shelf_dir(state: &AppState) -> PathBuf;
+    /// Episode files that queued or in-flight Jobs will write.
+    fn reserved(state: &AppState) -> HashSet<String>;
+    fn cover(state: &AppState) -> Vec<u8>;
+    /// An episode's feed description, from the tags this mode writes.
+    fn feed_description(tag: &id3::Tag) -> Option<String>;
+    fn source_url(tag: &id3::Tag) -> Option<String>;
 
     /// Full event name for this mode, e.g. `event("lamp")` → "rip:lamp".
     fn event(name: &str) -> String {
@@ -144,6 +161,27 @@ impl Mode for Narrate {
     fn wake(state: &AppState) {
         let _ = state.wake_worker.send(());
     }
+
+    const FEED: &'static str = "tts";
+    const CHANNEL_TITLE: &'static str = "Clip2Pod Narrated";
+    const CHANNEL_DESCRIPTION: &'static str = "Articles narrated by Clip2Pod";
+    const COVER_FILE: &'static str = "cover.png";
+    const COVER_TYPE: &'static str = "image/png";
+    fn shelf_dir(state: &AppState) -> PathBuf {
+        state.output_dir()
+    }
+    fn reserved(state: &AppState) -> HashSet<String> {
+        state.queue.lock().unwrap().reserved_filenames().into_iter().collect()
+    }
+    fn cover(_: &AppState) -> Vec<u8> {
+        crate::feed::COVER_TTS.to_vec()
+    }
+    fn feed_description(tag: &id3::Tag) -> Option<String> {
+        clip2pod_core::tagging::feed_description(tag)
+    }
+    fn source_url(tag: &id3::Tag) -> Option<String> {
+        clip2pod_core::tagging::source_url(tag)
+    }
 }
 
 pub struct Rip;
@@ -171,6 +209,30 @@ impl Mode for Rip {
     }
     fn wake(state: &AppState) {
         let _ = state.rip_wake.send(());
+    }
+
+    const FEED: &'static str = "video";
+    const CHANNEL_TITLE: &'static str = "Clip2Pod Ripped";
+    const CHANNEL_DESCRIPTION: &'static str = "Audio ripped by Clip2Pod";
+    const COVER_FILE: &'static str = "cover.jpg";
+    const COVER_TYPE: &'static str = "image/jpeg";
+    fn shelf_dir(state: &AppState) -> PathBuf {
+        state.rip_output_dir()
+    }
+    fn reserved(state: &AppState) -> HashSet<String> {
+        state.rip_queue.lock().unwrap().reserved_filenames().into_iter().collect()
+    }
+    /// The user's `cover.jpg` in the shelf, so artwork can change without a
+    /// rebuild; else the bundled one.
+    fn cover(state: &AppState) -> Vec<u8> {
+        std::fs::read(Self::shelf_dir(state).join(Self::COVER_FILE))
+            .unwrap_or_else(|_| crate::feed::COVER_VIDEO.to_vec())
+    }
+    fn feed_description(tag: &id3::Tag) -> Option<String> {
+        clip2pod_rip::tagging::feed_description(tag)
+    }
+    fn source_url(tag: &id3::Tag) -> Option<String> {
+        clip2pod_rip::tagging::source_url(tag)
     }
 }
 

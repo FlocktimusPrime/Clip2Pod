@@ -32,6 +32,10 @@ _Avoid_: finished job, terminal job
 The permanent record of one Job event in a Mode's log, such as a Job settling (and, in Rip, a Job being queued).
 _Avoid_: history entry, log line
 
+**Shelf**:
+The folder of one Mode's finished episodes. Its feed lists every mp3 on it; deleting an episode removes it from the Shelf.
+_Avoid_: output dir, library
+
 **Lamp**:
 The on-air indicator for one Mode: idle, queued (with a count), or on air.
 _Avoid_: status light, badge

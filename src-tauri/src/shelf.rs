@@ -1,9 +1,13 @@
-// Podcast feed logic: scan the output directory into Episodes and render
-// RSS 2.0 (iTunes namespace). Pure functions — the HTTP layer lives in the
-// Tauri shell.
+//! Each Mode's shelf: the flat folder of mp3 episodes behind its podcast
+//! feed. Scanning, the RSS document, safe names and deletion are the same for
+//! both Modes; the Mode supplies its folder, channel text and how to read a
+//! description and link from its own tags.
 
-use crate::tts::xml_escape;
+use crate::mode::Mode;
+use crate::state::AppState;
+use clip2pod_core::tts::xml_escape;
 use id3::TagLike;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,15 +17,19 @@ pub struct Episode {
     pub size: u64,            // bytes, for enclosure length
     pub modified: SystemTime, // pubDate
     pub artist: Option<String>,
-    pub summary: Option<String>,
-    pub voice: Option<String>,
-    pub source_url: Option<String>,
+    pub description: Option<String>,
+    pub link: Option<String>,
     pub duration_ms: Option<u32>,
 }
 
-/// Non-recursive scan for `*.mp3`, newest-first. Tag reads are best-effort:
+fn is_mp3(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
+}
+
+/// Non-recursive scan for `*.mp3`, newest first. Tag reads are best-effort:
 /// an unreadable tag still yields an episode with a filename-stem title.
-pub fn scan_episodes(dir: &Path) -> Vec<Episode> {
+pub fn scan<M: Mode>(dir: &Path) -> Vec<Episode> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -29,10 +37,7 @@ pub fn scan_episodes(dir: &Path) -> Vec<Episode> {
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
-            {
+            if !is_mp3(&path) {
                 return None;
             }
             let meta = entry.metadata().ok()?;
@@ -46,35 +51,15 @@ pub fn scan_episodes(dir: &Path) -> Vec<Episode> {
                     .filter(|t| !t.is_empty())
                     .map(str::to_string)
                     .unwrap_or(stem),
-                // Empty tag strings read as absent: an empty TPE1/COMM/WOAF must
-                // not surface as an empty <itunes:author/> etc. in the RSS.
+                // Empty tag strings read as absent: an empty TPE1 must not
+                // surface as an empty <itunes:author/> in the RSS.
                 artist: tag
                     .as_ref()
                     .and_then(|t| t.artist())
                     .filter(|a| !a.is_empty())
                     .map(str::to_string),
-                summary: tag
-                    .as_ref()
-                    .and_then(|t| {
-                        t.comments()
-                            .find(|c| c.description == "summary")
-                            .map(|c| c.text.clone())
-                    })
-                    .filter(|s| !s.is_empty()),
-                voice: tag
-                    .as_ref()
-                    .and_then(|t| {
-                        t.comments()
-                            .find(|c| c.description == "voice")
-                            .map(|c| c.text.clone())
-                    })
-                    .filter(|s| !s.is_empty()),
-                source_url: tag
-                    .as_ref()
-                    .and_then(|t| t.get("WOAF"))
-                    .and_then(|f| f.content().link())
-                    .filter(|u| !u.is_empty())
-                    .map(str::to_string),
+                description: tag.as_ref().and_then(M::feed_description),
+                link: tag.as_ref().and_then(M::source_url),
                 duration_ms: tag.as_ref().and_then(|t| t.duration()),
                 size: meta.len(),
                 modified: meta.modified().ok()?,
@@ -82,7 +67,7 @@ pub fn scan_episodes(dir: &Path) -> Vec<Episode> {
             })
         })
         .collect();
-    episodes.sort_by(|a, b| b.modified.cmp(&a.modified));
+    episodes.sort_by_key(|e| std::cmp::Reverse(e.modified));
     episodes
 }
 
@@ -116,42 +101,42 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// A bare name inside the shelf: no separators, no `..`, not empty.
+fn is_flat_name(name: &str) -> bool {
+    !(name.is_empty() || name.contains('/') || name.contains('\\') || name.contains(".."))
+}
+
 /// Percent-decode a requested audio filename; None for malformed encoding or
-/// anything that could escape the output directory (the caller answers 400).
+/// anything that could escape the shelf (the caller answers 400).
 pub fn decode_audio_name(raw: &str) -> Option<String> {
-    let name = percent_decode(raw)?;
-    if name.contains('/') || name.contains('\\') || name.contains("..") || name.is_empty() {
-        return None;
-    }
-    Some(name)
+    percent_decode(raw).filter(|name| is_flat_name(name))
 }
 
 fn format_duration(ms: u32) -> String {
     let secs = ms / 1000;
-    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
-/// Render the full RSS document. `base_url` has no trailing slash,
-/// e.g. `http://192.168.1.20:4738`.
-pub fn build_rss(episodes: &[Episode], base_url: &str) -> String {
+/// The full RSS 2.0 document (iTunes namespace). `base_url` has no trailing
+/// slash, e.g. `http://192.168.1.20:4738/tts/<token>`.
+pub fn rss<M: Mode>(episodes: &[Episode], base_url: &str) -> String {
     let mut items = String::new();
     for ep in episodes {
         let pub_date = chrono::DateTime::<chrono::Utc>::from(ep.modified).to_rfc2822();
         items.push_str("<item>");
         items.push_str(&format!("<title>{}</title>", xml_escape(&ep.title)));
-        let desc_lines: Vec<&str> = [ep.summary.as_deref(), ep.voice.as_deref(), ep.source_url.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if !desc_lines.is_empty() {
-            let body = desc_lines
-                .iter()
-                .map(|l| xml_escape(l))
-                .collect::<Vec<_>>()
-                .join("\n");
-            items.push_str(&format!("<description>{body}</description>"));
+        if let Some(description) = &ep.description {
+            items.push_str(&format!(
+                "<description>{}</description>",
+                xml_escape(description)
+            ));
         }
-        if let Some(url) = &ep.source_url {
+        if let Some(url) = &ep.link {
             items.push_str(&format!("<link>{}</link>", xml_escape(url)));
         }
         if let Some(artist) = &ep.artist {
@@ -179,22 +164,61 @@ pub fn build_rss(episodes: &[Episode], base_url: &str) -> String {
         items.push_str("</item>");
     }
     format!(
-        "{}{}{}{}{}{}{}{}",
-        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
-        r#"<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">"#,
-        "<channel><title>Clip2Pod Narrated</title><description>Articles narrated by Clip2Pod</description>",
-        format!("<link>{base_url}/feed.xml</link>"),
-        "<language>en</language>",
-        format!(r#"<itunes:image href="{base_url}/cover.png"/>"#),
-        items,
-        "</channel></rss>"
+        r#"<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>{}</title><description>{}</description><link>{base_url}/feed.xml</link><language>en</language><itunes:image href="{base_url}/{}"/>{items}</channel></rss>"#,
+        M::CHANNEL_TITLE,
+        M::CHANNEL_DESCRIPTION,
+        M::COVER_FILE,
     )
+}
+
+/// How many episodes the feed lists.
+pub fn count<M: Mode>(state: &AppState) -> usize {
+    scan::<M>(&M::shelf_dir(state)).len()
+}
+
+/// Delete one episode, unless the name leaves the shelf or isn't an mp3, or
+/// a queued or in-flight Job will write it.
+pub fn delete<M: Mode>(state: &AppState, filename: &str) -> Result<(), String> {
+    if !is_flat_name(filename) || !is_mp3(Path::new(filename)) {
+        return Err("bad filename".into());
+    }
+    if M::reserved(state).contains(filename) {
+        return Err("that file is still being written".into());
+    }
+    std::fs::remove_file(M::shelf_dir(state).join(filename)).map_err(|e| e.to_string())
+}
+
+/// Delete every episode the feed lists, except files reserved by queued or
+/// in-flight Jobs (an active Job must never lose its output mid-write).
+pub fn delete_all<M: Mode>(state: &AppState) -> Result<usize, String> {
+    let dir = M::shelf_dir(state);
+    let reserved: HashSet<String> = M::reserved(state);
+    let mut deleted = 0;
+    let mut failed = Vec::new();
+    for episode in scan::<M>(&dir) {
+        if reserved.contains(&episode.filename) {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(&episode.filename)) {
+            Ok(()) => deleted += 1,
+            Err(_) => failed.push(episode.filename),
+        }
+    }
+    if failed.is_empty() {
+        Ok(deleted)
+    } else {
+        Err(format!(
+            "deleted {deleted}, but could not delete: {}",
+            failed.join(", ")
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use crate::mode::{Narrate, Rip};
+    use std::time::Duration;
     use tempfile::tempdir;
 
     fn ep(title: &str, filename: &str) -> Episode {
@@ -204,53 +228,40 @@ mod tests {
             size: 1234,
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1_750_000_000),
             artist: None,
-            summary: None,
-            voice: None,
-            source_url: None,
+            description: None,
+            link: None,
             duration_ms: None,
         }
     }
 
+    fn fake_mp3(dir: &Path, name: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        let mut bytes = vec![0xFF, 0xFB, 0x90, 0x00];
+        bytes.extend(std::iter::repeat_n(0u8, 128));
+        std::fs::write(&path, &bytes).unwrap();
+        path
+    }
+
     #[test]
     fn scan_missing_dir_is_empty() {
-        assert!(scan_episodes(std::path::Path::new("/no/such/dir")).is_empty());
+        assert!(scan::<Narrate>(Path::new("/no/such/dir")).is_empty());
     }
 
     #[test]
     fn scan_reads_tags_and_sorts_newest_first() {
-        use id3::TagLike;
         let dir = tempdir().unwrap();
-        let fake = |name: &str| {
-            let path = dir.path().join(name);
-            let mut bytes = vec![0xFF, 0xFB, 0x90, 0x00];
-            bytes.extend(std::iter::repeat(0u8).take(128));
-            std::fs::write(&path, &bytes).unwrap();
-            path
-        };
-        let old = fake("old.mp3");
+        let old = fake_mp3(dir.path(), "old.mp3");
         let mut tag = id3::Tag::new();
         tag.set_title("Old Article");
         tag.set_artist("Jane");
         tag.set_duration(90_000);
-        tag.add_frame(id3::frame::Comment {
-            lang: "eng".into(),
-            description: "summary".into(),
-            text: "The gist.".into(),
-        });
-        tag.add_frame(id3::frame::Comment {
-            lang: "eng".into(),
-            description: "voice".into(),
-            text: "Narrated by en-US-JennyNeural".into(),
-        });
         tag.add_frame(id3::Frame::with_content(
             "WOAF",
             id3::Content::Link("https://example.com/old".into()),
         ));
         tag.write_to_path(&old, id3::Version::Id3v24).unwrap();
-
-        fake("untagged.mp3");
-        fake("not-audio.txt");
-        // ensure distinct mtimes: make the tagged file an hour older
+        fake_mp3(dir.path(), "untagged.mp3");
+        fake_mp3(dir.path(), "not-audio.txt");
         let past = SystemTime::now() - Duration::from_secs(3600);
         std::fs::File::options()
             .write(true)
@@ -259,77 +270,72 @@ mod tests {
             .set_modified(past)
             .unwrap();
 
-        let eps = scan_episodes(dir.path());
+        let eps = scan::<Narrate>(dir.path());
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[0].filename, "untagged.mp3");
         assert_eq!(eps[0].title, "untagged"); // filename stem fallback
-        assert!(eps[0].summary.is_none());
+        assert!(eps[0].description.is_none());
         assert!(eps[0].size > 0);
         let old_ep = &eps[1];
         assert_eq!(old_ep.title, "Old Article");
         assert_eq!(old_ep.artist.as_deref(), Some("Jane"));
-        assert_eq!(old_ep.summary.as_deref(), Some("The gist."));
-        assert_eq!(old_ep.voice.as_deref(), Some("Narrated by en-US-JennyNeural"));
-        assert_eq!(old_ep.source_url.as_deref(), Some("https://example.com/old"));
+        assert_eq!(old_ep.link.as_deref(), Some("https://example.com/old"));
+        assert_eq!(
+            old_ep.description.as_deref(),
+            Some("https://example.com/old")
+        );
         assert_eq!(old_ep.duration_ms, Some(90_000));
+        // The same file reads through the Rip rules too.
+        let rip = scan::<Rip>(dir.path());
+        assert_eq!(
+            rip[1].description.as_deref(),
+            Some("Source: https://example.com/old")
+        );
     }
 
     #[test]
-    fn scan_treats_empty_tag_strings_as_absent() {
-        use id3::TagLike;
+    fn scan_treats_empty_title_and_artist_as_absent() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("no-author.mp3");
-        let mut bytes = vec![0xFF, 0xFB, 0x90, 0x00];
-        bytes.extend(std::iter::repeat(0u8).take(128));
-        std::fs::write(&path, &bytes).unwrap();
+        let path = fake_mp3(dir.path(), "empty-title.mp3");
         let mut tag = id3::Tag::new();
-        tag.set_title("No Author");
-        tag.set_artist(""); // empty TPE1 frame must not become <itunes:author/>
+        tag.set_title("");
+        tag.set_artist("");
         tag.write_to_path(&path, id3::Version::Id3v24).unwrap();
 
-        let eps = scan_episodes(dir.path());
-        assert_eq!(eps.len(), 1);
-        assert!(eps[0].artist.is_none());
-        let xml = build_rss(&eps, "http://192.168.1.5:4738");
-        assert!(!xml.contains("itunes:author"));
-    }
-
-    #[test]
-    fn scan_falls_back_to_stem_on_empty_title() {
-        use id3::TagLike;
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("empty-title.mp3");
-        let mut bytes = vec![0xFF, 0xFB, 0x90, 0x00];
-        bytes.extend(std::iter::repeat(0u8).take(128));
-        std::fs::write(&path, &bytes).unwrap();
-        let mut tag = id3::Tag::new();
-        tag.set_title(""); // empty TIT2 must not become <title></title>
-        tag.write_to_path(&path, id3::Version::Id3v24).unwrap();
-
-        let eps = scan_episodes(dir.path());
-        assert_eq!(eps.len(), 1);
+        let eps = scan::<Rip>(dir.path());
         assert_eq!(eps[0].title, "empty-title");
+        assert!(eps[0].artist.is_none());
+        assert!(!rss::<Rip>(&eps, "http://h").contains("itunes:author"));
     }
 
     #[test]
     fn rss_escapes_and_encodes() {
         let eps = vec![ep("Tom & <Jerry>", "tom & jerry.mp3")];
-        let xml = build_rss(&eps, "http://192.168.1.5:4738");
+        let xml = rss::<Narrate>(&eps, "http://192.168.1.5:4738/tts/t");
         assert!(xml.contains("<title>Tom &amp; &lt;Jerry&gt;</title>"));
-        assert!(xml.contains(r#"url="http://192.168.1.5:4738/audio/tom%20%26%20jerry.mp3""#));
+        assert!(xml.contains(r#"url="http://192.168.1.5:4738/tts/t/audio/tom%20%26%20jerry.mp3""#));
         assert!(xml.contains(r#"length="1234""#));
         assert!(xml.contains(r#"<guid isPermaLink="false">tom &amp; jerry.mp3</guid>"#));
         assert!(xml.contains("<pubDate>"));
-        assert!(xml.contains(r#"<itunes:image href="http://192.168.1.5:4738/cover.png"/>"#));
+        assert!(xml.contains(r#"<itunes:image href="http://192.168.1.5:4738/tts/t/cover.png"/>"#));
         assert!(xml.contains("<title>Clip2Pod Narrated</title>"));
     }
 
     #[test]
-    fn rss_omits_absent_optional_elements() {
-        let xml = build_rss(&[ep("T", "t.mp3")], "http://h:4738");
-        // channel keeps its required description...
+    fn each_mode_names_its_channel_and_cover() {
+        let xml = rss::<Rip>(&[], "http://h");
+        assert!(xml.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?>"#));
+        assert!(xml.contains("<title>Clip2Pod Ripped</title>"));
+        assert!(xml.contains("<description>Audio ripped by Clip2Pod</description>"));
+        assert!(xml.contains(r#"<itunes:image href="http://h/cover.jpg"/>"#));
+        assert!(!xml.contains("<item>"));
+        let xml = rss::<Narrate>(&[], "http://h");
         assert!(xml.contains("<description>Articles narrated by Clip2Pod</description>"));
-        // ...but the item (no optional fields set) carries none of the optional elements
+    }
+
+    #[test]
+    fn rss_omits_absent_optional_elements() {
+        let xml = rss::<Narrate>(&[ep("T", "t.mp3")], "http://h");
         let items = &xml[xml.find("<item>").unwrap()..];
         assert!(!items.contains("<description>"));
         assert!(!items.contains("<link>"));
@@ -341,33 +347,14 @@ mod tests {
     fn rss_renders_optional_elements() {
         let mut e = ep("T", "t.mp3");
         e.artist = Some("Jane".into());
-        e.summary = Some("A & B".into());
-        e.voice = Some("Narrated by en-US-JennyNeural".into());
-        e.source_url = Some("https://example.com/x?a=1&b=2".into());
+        e.description = Some("A & B\nline two".into());
+        e.link = Some("https://example.com/x?a=1&b=2".into());
         e.duration_ms = Some(3_723_000); // 1h 2m 3s
-        let xml = build_rss(&[e], "http://h:4738");
-        assert!(xml.contains(
-            "<description>A &amp; B\nNarrated by en-US-JennyNeural\nhttps://example.com/x?a=1&amp;b=2</description>"
-        ));
+        let xml = rss::<Narrate>(&[e], "http://h");
+        assert!(xml.contains("<description>A &amp; B\nline two</description>"));
         assert!(xml.contains("<link>https://example.com/x?a=1&amp;b=2</link>"));
         assert!(xml.contains("<itunes:author>Jane</itunes:author>"));
         assert!(xml.contains("<itunes:duration>01:02:03</itunes:duration>"));
-    }
-
-    #[test]
-    fn rss_description_appears_when_only_voice_set() {
-        let mut e = ep("T", "t.mp3");
-        e.voice = Some("Narrated by en-US-JennyNeural".into());
-        let xml = build_rss(&[e], "http://h:4738");
-        assert!(xml.contains("<description>Narrated by en-US-JennyNeural</description>"));
-    }
-
-    #[test]
-    fn empty_feed_is_valid_channel() {
-        let xml = build_rss(&[], "http://h:4738");
-        assert!(xml.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?>"#));
-        assert!(xml.contains("<channel>"));
-        assert!(!xml.contains("<item>"));
     }
 
     #[test]

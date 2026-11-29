@@ -10,6 +10,8 @@
 // as private as the network: the server runs only while "Share feeds on this
 // network" is on (off by default for new installs).
 
+use crate::mode::{Mode, Narrate, Rip};
+use crate::shelf;
 use crate::state::AppState;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,17 +20,16 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 pub const FEED_PORT: u16 = 4738;
 const FEED_ADDR: &str = "0.0.0.0:4738";
-const COVER_TTS: &[u8] = include_bytes!("../assets/cover.png");
-/// Bundled fallback; `/video/cover.jpg` prefers `rip_output_dir/cover.jpg` so
-/// the user can swap artwork without a rebuild.
-const COVER_VIDEO: &[u8] = include_bytes!("../assets/cover.jpg");
+pub const COVER_TTS: &[u8] = include_bytes!("../assets/cover.png");
+/// Bundled fallback for the Rip cover (see `Rip::cover`).
+pub const COVER_VIDEO: &[u8] = include_bytes!("../assets/cover.jpg");
 
 pub const TOKEN_FILE: &str = "feed_token";
 /// Fixed handler pool: requests beyond this wait in tiny_http's queue instead
 /// of each getting a thread, so a flood can't exhaust threads or memory.
 const WORKERS: usize = 4;
 
-/// Subscribe URL shown in the Feed dialog; `feed` is `tts` or `video`.
+/// Subscribe URL shown in the Feed dialog; `feed` is a Mode's `FEED`.
 pub fn subscribe_url(feed: &str, token: &str) -> String {
     format!("http://{}:{FEED_PORT}/{feed}/{token}/feed.xml", lan_ip())
 }
@@ -38,7 +39,7 @@ pub fn subscribe_url(feed: &str, token: &str) -> String {
 fn split_feed_path<'a>(url: &'a str, token: &str) -> Option<(&'a str, &'a str)> {
     let (feed, path) = url.strip_prefix('/')?.split_once('/')?;
     let (given, rest) = path.split_once('/')?;
-    (matches!(feed, "tts" | "video") && crate::secret::same_token(given, token))
+    ([Narrate::FEED, Rip::FEED].contains(&feed) && crate::secret::same_token(given, token))
         .then_some((feed, rest))
 }
 
@@ -57,7 +58,7 @@ pub fn lan_ip() -> String {
 
 /// `http://<host><suffix>` where host is the request's `Host` header (charset
 /// checked) or the detected LAN address. `suffix` is `/tts/<token>` or
-/// `/video/<token>`, so each core's `build_rss` produces correctly prefixed
+/// `/video/<token>`, so `shelf::rss` produces correctly prefixed
 /// enclosure/image URLs.
 fn base_url(request: &Request, suffix: &str) -> String {
     let host = request
@@ -109,62 +110,35 @@ fn handle(app: &AppHandle, request: Request) {
         return status(request, 404, "not found");
     };
     let base = base_url(&request, &format!("/{feed}/{token}"));
-    match (feed, rest) {
-        ("tts", "feed.xml") => {
-            let xml = clip2pod_core::feed::build_rss(
-                &clip2pod_core::feed::scan_episodes(&state.output_dir()),
-                &base,
-            );
-            respond(
-                request,
-                Response::from_string(xml),
-                "application/rss+xml; charset=utf-8",
-            );
-        }
-        ("video", "feed.xml") => {
-            let xml = clip2pod_rip::feed::build_rss(
-                &clip2pod_rip::feed::scan_episodes(&state.rip_output_dir()),
-                &base,
-            );
-            respond(
-                request,
-                Response::from_string(xml),
-                "application/rss+xml; charset=utf-8",
-            );
-        }
-        ("tts", "cover.png") => respond(
+    if feed == Narrate::FEED {
+        serve::<Narrate>(&state, request, rest, &base)
+    } else {
+        serve::<Rip>(&state, request, rest, &base)
+    }
+}
+
+fn serve<M: Mode>(state: &AppState, request: Request, path: &str, base: &str) {
+    if path == "feed.xml" {
+        let xml = shelf::rss::<M>(&shelf::scan::<M>(&M::shelf_dir(state)), base);
+        respond(
             request,
-            Response::from_data(COVER_TTS.to_vec()),
-            "image/png",
-        ),
-        ("video", "cover.jpg") => {
-            let bytes = std::fs::read(state.rip_output_dir().join("cover.jpg"))
-                .unwrap_or_else(|_| COVER_VIDEO.to_vec());
-            respond(request, Response::from_data(bytes), "image/jpeg");
-        }
-        ("tts", path) if path.starts_with("audio/") => {
-            let dir = state.output_dir();
-            let Some(name) = clip2pod_core::feed::decode_audio_name(&path["audio/".len()..]) else {
-                return status(request, 400, "bad filename");
-            };
-            let listed: Vec<String> = clip2pod_core::feed::scan_episodes(&dir)
-                .into_iter()
-                .map(|e| e.filename)
-                .collect();
-            serve_audio(request, &dir, &name, &listed);
-        }
-        ("video", path) if path.starts_with("audio/") => {
-            let dir = state.rip_output_dir();
-            let Some(name) = clip2pod_rip::feed::decode_audio_name(&path["audio/".len()..]) else {
-                return status(request, 400, "bad filename");
-            };
-            let listed: Vec<String> = clip2pod_rip::feed::scan_episodes(&dir)
-                .into_iter()
-                .map(|e| e.filename)
-                .collect();
-            serve_audio(request, &dir, &name, &listed);
-        }
-        _ => status(request, 404, "not found"),
+            Response::from_string(xml),
+            "application/rss+xml; charset=utf-8",
+        );
+    } else if path == M::COVER_FILE {
+        respond(request, Response::from_data(M::cover(state)), M::COVER_TYPE);
+    } else if let Some(raw) = path.strip_prefix("audio/") {
+        let Some(name) = shelf::decode_audio_name(raw) else {
+            return status(request, 400, "bad filename");
+        };
+        let dir = M::shelf_dir(state);
+        let listed: Vec<String> = shelf::scan::<M>(&dir)
+            .into_iter()
+            .map(|e| e.filename)
+            .collect();
+        serve_audio(request, &dir, &name, &listed);
+    } else {
+        status(request, 404, "not found");
     }
 }
 
