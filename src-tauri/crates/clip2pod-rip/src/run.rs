@@ -21,6 +21,8 @@ pub enum Update {
 #[derive(Default)]
 pub struct OutputReader {
     progress: JobProgress,
+    /// The last percent published, which the next step is measured from.
+    shown: Option<f32>,
     skipped: bool,
 }
 
@@ -34,13 +36,17 @@ impl OutputReader {
         match parse_line(line)? {
             ProgressEvent::Percent { percent, speed } => {
                 let step = self
-                    .progress
-                    .percent
+                    .shown
                     .is_none_or(|p| (percent - p).abs() >= 1.0 || percent >= 100.0 && p < 100.0);
                 self.progress.percent = Some(percent);
                 self.progress.speed = speed;
                 self.progress.stage = Some("Downloading".into());
-                step.then(|| Update::Progress(self.progress.clone()))
+                if step {
+                    self.shown = Some(percent);
+                    Some(Update::Progress(self.progress.clone()))
+                } else {
+                    None
+                }
             }
             ProgressEvent::Stage(stage) => {
                 self.progress.stage = Some(stage);
@@ -97,6 +103,41 @@ mod tests {
             Some(Update::Progress(p)) => p,
             other => panic!("expected progress, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn percent_updates_come_in_whole_steps() {
+        let mut r = OutputReader::default();
+        let first = progress(r.line("[download]   0.0% of ~ 10MiB at Unknown B/s ETA Unknown"));
+        assert_eq!(first.percent, Some(0.0));
+        assert_eq!(first.stage.as_deref(), Some("Downloading"));
+        assert!(r
+            .line("[download]   0.5% of ~ 10MiB at 1.0MiB/s ETA 00:10")
+            .is_none());
+        let p = progress(r.line("[download]   1.2% of ~ 10MiB at 1.0MiB/s ETA 00:10"));
+        assert_eq!(p.percent, Some(1.2));
+        assert!(p.speed.is_some());
+    }
+
+    #[test]
+    fn small_steps_still_publish_about_every_percent() {
+        let mut r = OutputReader::default();
+        let published: Vec<f32> = (0..=250)
+            .map(|i| (i as f32 * 0.4).min(100.0))
+            .filter_map(|p| {
+                match r.line(&format!("[download] {p:5.1}% of 10MiB at 1MiB/s ETA 00:10")) {
+                    Some(Update::Progress(p)) => p.percent,
+                    _ => None,
+                }
+            })
+            .collect();
+        // Each update is at most one reported step (0.4%) past the 1% mark.
+        assert!(
+            published.windows(2).all(|w| w[1] - w[0] < 1.5),
+            "{published:?}"
+        );
+        assert_eq!(published.first(), Some(&0.0));
+        assert_eq!(published.last(), Some(&100.0));
     }
 
     #[test]
