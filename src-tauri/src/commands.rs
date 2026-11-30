@@ -4,8 +4,8 @@ use crate::settings::Theme;
 use crate::state::AppState;
 use clip2pod_core::authors::{self, AuthorEntry};
 use clip2pod_core::config::{Config, LogEntry};
+use clip2pod_core::intake;
 use clip2pod_core::junk::{self, JunkMatch};
-use clip2pod_core::naming;
 use clip2pod_core::queue::Job;
 use clip2pod_core::textclean::{self, Autofill};
 use clip2pod_core::voices::{self, AuthorGender, VoiceInfo};
@@ -196,8 +196,6 @@ pub async fn preview_voice(app: AppHandle, short_name: String) -> CmdResult<taur
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Clean, pick a voice (gender preference + rotation), reserve a
-/// collision-safe filename, queue, and wake the worker.
 #[tauri::command]
 pub fn enqueue_generate(
     app: AppHandle,
@@ -207,47 +205,51 @@ pub fn enqueue_generate(
     filename_title: String,
     source_url: Option<String>,
 ) -> CmdResult<String> {
-    do_enqueue(&app, text, title, author, filename_title, source_url)
+    let req = intake::Request {
+        text,
+        title,
+        author,
+        filename_title,
+        source_url,
+    };
+    do_enqueue(&app, req)
 }
 
-/// Clean the text, pick a voice, reserve a filename and queue the job.
-fn do_enqueue(
-    app: &AppHandle,
-    text: String,
-    title: String,
-    author: String,
-    filename_title: String,
-    source_url: Option<String>,
-) -> CmdResult<String> {
+/// Plan the job (clean, voice, filename) and queue it. The queue lock is held
+/// from the filename check to the enqueue, so two submits cannot reserve the
+/// same name or advance the voice rotation twice. Config nests inside it;
+/// nothing may take the queue lock while holding config.
+fn do_enqueue(app: &AppHandle, req: intake::Request) -> CmdResult<String> {
     let state = app.state::<AppState>();
-    let cleaned = textclean::clean_for_tts(&text);
-    if cleaned.trim().is_empty() {
-        return Err("nothing to narrate: the script is empty after cleaning".into());
-    }
-    let narration = textclean::narration_text(&cleaned, &title, &author);
-
     let voices = state.voices.lock().unwrap().clone();
-    if voices.is_empty() {
-        return Err("voice list not loaded yet".into());
-    }
     let enabled = state.enabled_set();
-
-    let (voice, prefix) = {
-        let mut cfg = state.config.lock().unwrap();
-        let voice = voices::pick_voice(&voices, &enabled, cfg.author_gender, &mut cfg.cycling)
-            .ok_or("no enabled voice matches the author gender — enable more voices")?;
-        (voice, cfg.prefix_c2p)
-    };
-    state.save_config(); // persist advanced cycling state
-
+    // output_dir() takes the config lock itself, so read it before ours.
     let dir = state.output_dir();
 
     let id = {
         let mut q = state.queue.lock().unwrap();
         let reserved = q.reserved_filenames();
-        let filename = naming::output_filename(&dir, &filename_title, prefix, &reserved);
-        q.enqueue(&title, &author, &narration, voice.clone(), &filename, source_url)
+        let planned = {
+            let mut cfg = state.config.lock().unwrap();
+            let settings = intake::Settings {
+                voices: &voices,
+                enabled: &enabled,
+                author_gender: cfg.author_gender,
+                prefix: cfg.prefix_c2p,
+            };
+            intake::plan(req, &settings, &mut cfg.cycling, &dir, &reserved)
+        };
+        let planned = planned.map_err(|e| e.to_string())?;
+        q.enqueue(
+            &planned.title,
+            &planned.author,
+            &planned.narration,
+            planned.voice,
+            &planned.filename,
+            planned.source_url,
+        )
     };
+    state.save_config(); // persist advanced cycling state
 
     Narrate::enqueued(app);
     Ok(id)
