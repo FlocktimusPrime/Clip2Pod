@@ -326,6 +326,8 @@
       return;
     }
     if (!e.ctrlKey || e.altKey) return;
+    // A dialog owns the keyboard: these shortcuts act on the editor behind it.
+    if (app.dialog) return;
 
     const shift = e.shiftKey;
     const key = e.key.toLowerCase();

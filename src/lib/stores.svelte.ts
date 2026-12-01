@@ -53,6 +53,8 @@ export const app = $state({
   ripLamp: { state: "Idle" } as Lamp,
   ripQueue: [] as RipJob[],
   ripEpisodes: [] as RipEpisodeView[],
+  /** Non-empty = the ripped-audio folder couldn't be read; the list is unknown, not empty. */
+  ripEpisodesError: "",
   ripLog: [] as RipLogEntry[],
   ripConfig: null as RipConfigView | null,
   /** Preflight: null until probed; the RIP tab shows a notice when a tool is missing. */
@@ -91,8 +93,10 @@ export async function loadVoices(refresh: boolean) {
 export async function refreshRipEpisodes() {
   try {
     app.ripEpisodes = await rip.listEpisodes();
+    app.ripEpisodesError = "";
   } catch (e) {
-    toast(`Could not list ripped episodes: ${e}`, "error");
+    app.ripEpisodes = [];
+    app.ripEpisodesError = String(e);
   }
 }
 
