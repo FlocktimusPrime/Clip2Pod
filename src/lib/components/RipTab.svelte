@@ -209,7 +209,9 @@
 
   <section class="band episodes" aria-labelledby="rip-episodes-h">
     <div class="section-head">
-      <h2 class="label" id="rip-episodes-h">Episodes — {app.ripEpisodes.length}</h2>
+      <h2 class="label" id="rip-episodes-h">
+        Episodes{app.ripEpisodesError ? "" : ` — ${app.ripEpisodes.length}`}
+      </h2>
       <div class="actions">
         <button class="btn" onclick={refreshRipEpisodes}>Refresh</button>
         <button class="btn" onclick={removeAll} disabled={app.ripEpisodes.length === 0}>
@@ -217,7 +219,12 @@
         </button>
       </div>
     </div>
-    {#if app.ripEpisodes.length === 0}
+    {#if app.ripEpisodesError}
+      <p class="list-error" role="alert">
+        {app.ripEpisodesError}. Reconnect the drive and press Refresh, or pick another
+        ripped-audio folder in Settings.
+      </p>
+    {:else if app.ripEpisodes.length === 0}
       <p class="empty">No episodes yet — paste a link above to rip one.</p>
     {:else}
       <div class="table-wrap">
@@ -501,6 +508,13 @@
     color: var(--muted);
     font-size: 13px;
     margin: 8px 0 0;
+  }
+
+  .list-error {
+    color: var(--danger);
+    font-size: 13px;
+    margin: 8px 0 0;
+    overflow-wrap: anywhere;
   }
 
   .fail-hint {

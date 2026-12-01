@@ -29,9 +29,25 @@ fn is_mp3(path: &Path) -> bool {
 
 /// Non-recursive scan for `*.mp3`, newest first. Tag reads are best-effort:
 /// an unreadable tag still yields an episode with a filename-stem title.
+/// The feed uses this: an unreadable shelf serves as an empty feed.
 pub fn scan<M: Mode>(dir: &Path) -> Vec<Episode> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+    try_scan::<M>(dir).unwrap_or_default()
+}
+
+/// `scan` for the UI, which must not show an unreadable shelf as an empty one.
+/// A missing folder whose parent exists is a shelf no job has written to yet
+/// (workers create it lazily), so it is empty. A missing parent (unplugged
+/// drive, moved folder) or any other read error is reported.
+pub fn try_scan<M: Mode>(dir: &Path) -> Result<Vec<Episode>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && dir.parent().is_some_and(Path::is_dir) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(format!("Can't read {}: {e}", dir.display())),
     };
     let mut episodes: Vec<Episode> = entries
         .flatten()
@@ -68,7 +84,7 @@ pub fn scan<M: Mode>(dir: &Path) -> Vec<Episode> {
         })
         .collect();
     episodes.sort_by_key(|e| std::cmp::Reverse(e.modified));
-    episodes
+    Ok(episodes)
 }
 
 /// RFC 3986 path-segment percent-encoding (unreserved chars pass through).
@@ -245,6 +261,21 @@ mod tests {
     #[test]
     fn scan_missing_dir_is_empty() {
         assert!(scan::<Narrate>(Path::new("/no/such/dir")).is_empty());
+    }
+
+    #[test]
+    fn try_scan_not_yet_created_shelf_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(try_scan::<Rip>(&dir.path().join("Rip")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn try_scan_reports_a_shelf_whose_parent_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let Err(err) = try_scan::<Rip>(&dir.path().join("gone").join("Rip")) else {
+            panic!("a shelf under a missing folder must be an error, not empty");
+        };
+        assert!(err.contains("Can't read"), "{err}");
     }
 
     #[test]

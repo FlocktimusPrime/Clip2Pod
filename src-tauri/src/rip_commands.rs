@@ -181,8 +181,8 @@ pub struct EpisodeView {
 }
 
 #[tauri::command]
-pub fn rip_list_episodes(state: State<AppState>) -> Vec<EpisodeView> {
-    shelf::scan::<Rip>(&state.rip_output_dir())
+pub fn rip_list_episodes(state: State<AppState>) -> CmdResult<Vec<EpisodeView>> {
+    Ok(shelf::try_scan::<Rip>(&state.rip_output_dir())?
         .into_iter()
         .map(|e| EpisodeView {
             title: e.title,
@@ -192,7 +192,7 @@ pub fn rip_list_episodes(state: State<AppState>) -> Vec<EpisodeView> {
             artist: e.artist,
             duration_ms: e.duration_ms,
         })
-        .collect()
+        .collect())
 }
 
 /// Delete one episode file; refuses names outside the flat mp3 namespace and

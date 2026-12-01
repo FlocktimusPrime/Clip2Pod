@@ -58,9 +58,23 @@
     <h2 class="label">Transport</h2>
     <button class="btn" onclick={onpaste}>Paste clipboard <kbd>Ctrl+Shift+V</kbd></button>
     <button class="btn" onclick={onclean}>Clean for TTS <kbd>Ctrl+L</kbd></button>
-    <button class="btn primary" onclick={ongenerate} disabled={!canGenerate}>
+    <button
+      class="btn primary"
+      onclick={ongenerate}
+      disabled={!canGenerate}
+      aria-describedby={app.voicesError ? "voices-error" : undefined}
+    >
       Generate MP3 <kbd>Ctrl+Enter</kbd>
     </button>
+    <!-- Right under the button it disables, so the reason is never off screen. -->
+    {#if app.voicesError}
+      <div class="banner" role="alert">
+        <p id="voices-error">Can't generate: voice list unavailable ({app.voicesError})</p>
+        <button class="btn" onclick={() => loadVoices(true)} disabled={app.voicesLoading}>
+          {app.voicesLoading ? "Retrying…" : "Retry"}
+        </button>
+      </div>
+    {/if}
   </div>
 
   <div class="group">
@@ -94,15 +108,6 @@
       <p class="mono-line muted">unavailable</p>
     {/if}
   </div>
-
-  {#if app.voicesError}
-    <div class="banner" role="alert">
-      <p>Voice list unavailable: {app.voicesError}</p>
-      <button class="btn" onclick={() => loadVoices(true)} disabled={app.voicesLoading}>
-        {app.voicesLoading ? "Retrying…" : "Retry"}
-      </button>
-    </div>
-  {/if}
 </aside>
 
 <style>
