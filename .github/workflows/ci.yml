@@ -71,5 +71,8 @@ jobs:
       - name: extension tests
         run: node --test extension/test/*.test.mjs
 
+      - name: frontend tests
+        run: node --test src/lib/*.test.mjs
+
       - name: svelte-check
         run: npm run check
