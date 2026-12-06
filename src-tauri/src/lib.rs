@@ -181,7 +181,7 @@ pub fn run() {
             commands::set_author_gender,
             commands::lookup_author_gender,
             commands::list_authors,
-            commands::upsert_author_gender,
+            commands::update_author_gender,
             commands::rename_author,
             commands::delete_author,
             commands::merge_authors,

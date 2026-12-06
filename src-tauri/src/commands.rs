@@ -226,30 +226,43 @@ fn do_enqueue(app: &AppHandle, req: intake::Request) -> CmdResult<String> {
     // output_dir() takes the config lock itself, so read it before ours.
     let dir = state.output_dir();
 
-    let id = {
+    let (id, author, gender) = {
         let mut q = state.queue.lock().unwrap();
         let reserved = q.reserved_filenames();
-        let planned = {
+        let (planned, gender) = {
             let mut cfg = state.config.lock().unwrap();
+            let gender = cfg.author_gender;
             let settings = intake::Settings {
                 voices: &voices,
                 enabled: &enabled,
-                author_gender: cfg.author_gender,
+                author_gender: gender,
                 prefix: cfg.prefix_c2p,
             };
-            intake::plan(req, &settings, &mut cfg.cycling, &dir, &reserved)
+            let planned = intake::plan(req, &settings, &mut cfg.cycling, &dir, &reserved);
+            (planned, gender)
         };
         let planned = planned.map_err(|e| e.to_string())?;
-        q.enqueue(
+        let id = q.enqueue(
             &planned.title,
             &planned.author,
             &planned.narration,
             planned.voice,
             &planned.filename,
             planned.source_url,
-        )
+        );
+        (id, planned.author, gender)
     };
     state.save_config(); // persist advanced cycling state
+
+    // An article was narrated: remember its author (requeues don't come here).
+    if authors::record_use(
+        &mut state.authors.lock().unwrap(),
+        &author,
+        gender,
+        chrono::Utc::now(),
+    ) {
+        state.save_authors();
+    }
 
     Narrate::enqueued(app);
     Ok(id)
@@ -359,23 +372,34 @@ pub fn lookup_author_gender(state: State<AppState>, name: String) -> Option<Auth
     authors::find(&state.authors.lock().unwrap(), &name)
 }
 
-#[tauri::command]
-pub fn list_authors(state: State<AppState>) -> Vec<AuthorEntry> {
-    state.authors.lock().unwrap().clone()
+#[derive(Serialize)]
+pub struct AuthorView {
+    #[serde(flatten)]
+    pub entry: AuthorEntry,
+    /// A likely one-off: offered by the Manage dialog's "Select stale".
+    pub stale: bool,
 }
 
-/// Called when the user manually picks a gender for the current article's
-/// author. Returns the gender now on record (None if nothing was saved —
-/// e.g. a brand-new author picked as Unknown).
 #[tauri::command]
-pub fn upsert_author_gender(
-    state: State<AppState>,
-    name: String,
-    gender: AuthorGender,
-) -> Option<AuthorGender> {
-    let result = authors::upsert(&mut state.authors.lock().unwrap(), &name, gender);
+pub fn list_authors(state: State<AppState>) -> Vec<AuthorView> {
+    let now = chrono::Utc::now();
+    state
+        .authors
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| AuthorView {
+            stale: a.is_stale(now),
+            entry: a.clone(),
+        })
+        .collect()
+}
+
+/// The Manage dialog changed a remembered author's gender.
+#[tauri::command]
+pub fn update_author_gender(state: State<AppState>, name: String, gender: AuthorGender) {
+    authors::set_gender(&mut state.authors.lock().unwrap(), &name, gender);
     state.save_authors();
-    result
 }
 
 #[tauri::command]
