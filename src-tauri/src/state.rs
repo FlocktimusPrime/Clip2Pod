@@ -21,6 +21,8 @@ pub struct AppState {
     /// (`authors.json`) since it's a distinct concern from `Config`.
     pub authors: Mutex<Vec<AuthorEntry>>,
     pub queue: Mutex<Queue>,
+    /// Held across each read-modify-write of the narrate log.json.
+    pub log_lock: Mutex<()>,
     /// Filtered narration catalog (English, non-cartoon).
     pub voices: Mutex<Vec<VoiceInfo>>,
     /// Wakes the TTS worker when jobs are enqueued.
@@ -42,6 +44,9 @@ pub struct AppState {
     pub rip_config_dir: PathBuf,
     pub rip_config: Mutex<clip2pod_rip::config::Config>,
     pub rip_queue: Mutex<clip2pod_rip::queue::Queue>,
+    /// Held across each read-modify-write of the rip log.json: the enqueue
+    /// path and the worker both write it.
+    pub rip_log_lock: Mutex<()>,
     /// Wakes the yt-dlp worker when jobs are enqueued.
     pub rip_wake: UnboundedSender<()>,
     /// (job id, child handle) for the in-flight yt-dlp process, if any. Shared

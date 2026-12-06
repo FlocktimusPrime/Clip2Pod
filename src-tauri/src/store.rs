@@ -29,12 +29,25 @@ pub fn load_log<T: DeserializeOwned>(dir: &Path) -> Vec<T> {
     load_json(dir, LOG_FILE)
 }
 
-/// Add an entry at the front, keeping only the newest LOG_CAP.
-pub fn append_log<T: Serialize + DeserializeOwned>(dir: &Path, entry: T) -> io::Result<()> {
-    let mut log = load_log(dir);
+/// Add an entry at the front, first removing any entry `same` matches, and
+/// keep only the newest LOG_CAP. Ok(true) when an older entry was replaced.
+pub fn upsert_log<T: Serialize + DeserializeOwned>(
+    dir: &Path,
+    entry: T,
+    same: impl Fn(&T) -> bool,
+) -> io::Result<bool> {
+    let mut log: Vec<T> = load_log(dir);
+    let before = log.len();
+    log.retain(|e| !same(e));
+    let replaced = log.len() < before;
     log.insert(0, entry);
-    log.truncate(LOG_CAP);
-    let json = serde_json::to_string(&log).map_err(io::Error::other)?;
+    save_log(dir, &log)?;
+    Ok(replaced)
+}
+
+/// Write the log, keeping only its first LOG_CAP entries.
+pub fn save_log<T: Serialize>(dir: &Path, log: &[T]) -> io::Result<()> {
+    let json = serde_json::to_string(&log[..log.len().min(LOG_CAP)]).map_err(io::Error::other)?;
     write_atomic(&dir.join(LOG_FILE), &json)
 }
 
@@ -79,7 +92,7 @@ mod tests {
     fn log_appends_newest_first_and_caps() {
         let dir = tempdir().unwrap();
         for i in 0..(LOG_CAP + 5) {
-            append_log(dir.path(), i).unwrap();
+            assert!(!upsert_log(dir.path(), i, |_| false).unwrap());
         }
         let log: Vec<usize> = load_log(dir.path());
         assert_eq!(log.len(), LOG_CAP);
@@ -87,9 +100,22 @@ mod tests {
     }
 
     #[test]
+    fn upsert_moves_the_matching_entry_to_the_front() {
+        let dir = tempdir().unwrap();
+        for id in [1u32, 2, 3] {
+            upsert_log(dir.path(), (id, "queued".to_string()), |_| false).unwrap();
+        }
+        assert!(upsert_log(dir.path(), (2u32, "done".to_string()), |e| e.0 == 2).unwrap());
+        let log: Vec<(u32, String)> = load_log(dir.path());
+        let ids: Vec<u32> = log.iter().map(|e| e.0).collect();
+        assert_eq!(ids, [2, 3, 1]);
+        assert_eq!(log[0].1, "done");
+    }
+
+    #[test]
     fn clear_log_empties() {
         let dir = tempdir().unwrap();
-        append_log(dir.path(), 1).unwrap();
+        upsert_log(dir.path(), 1, |_| false).unwrap();
         clear_log(dir.path()).unwrap();
         assert!(load_log::<usize>(dir.path()).is_empty());
     }

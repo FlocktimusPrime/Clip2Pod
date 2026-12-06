@@ -26,12 +26,15 @@ pub fn do_enqueue(app: &AppHandle, url: String, cookies: Option<CookieJar>) -> C
     }
     let state = app.state::<AppState>();
     let id = state.rip_queue.lock().unwrap().enqueue(&url, cookies)?;
+    // The job's one log row; the worker or clear_pending replaces it in place.
     Rip::log_and_emit(
         app,
         LogEntry {
             timestamp: chrono::Utc::now(),
             status: LogStatus::Queued,
-            title: url,
+            job_id: id.clone(),
+            url,
+            title: String::new(),
             detail: String::new(),
         },
     );
