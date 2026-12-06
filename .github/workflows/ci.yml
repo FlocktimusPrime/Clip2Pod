@@ -31,6 +31,13 @@ jobs:
           node-version: lts/*
           cache: npm
 
+      # `tauri build` refuses npm @tauri-apps packages and Rust tauri crates on
+      # different minors, but only release.yml runs it, so v0.12.0 found out at
+      # the tag (#54). Same rule, read from the lock files, before anything
+      # installs.
+      - name: tauri versions match
+        run: node scripts/check-tauri-versions.mjs
+
       - name: install Rust stable
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
