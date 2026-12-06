@@ -4,14 +4,15 @@
 
   const processing = $derived(app.queue.find((j) => j.status === "Processing"));
   const waiting = $derived(app.queue.filter((j) => j.status === "Queued"));
-  const failed = $derived(app.queue.filter((j) => j.status === "Failed"));
-
-  // Queue is in-memory (empty after a restart); fall back to the persisted log.
-  const lastDone = $derived(
-    app.queue.findLast((j) => j.status === "Done")?.title ??
-      app.log.find((e) => e.status === "Done")?.title ??
-      null,
+  // Failures hidden with ×, for this session. UI only: the job and its log
+  // row stay, and a retried job leaves Failed anyway.
+  let dismissed = $state<Set<string>>(new Set());
+  const failed = $derived(
+    app.queue.filter((j) => j.status === "Failed" && !dismissed.has(j.id)),
   );
+
+  // This session only: the queue is in-memory, so a restart shows Idle.
+  const lastDone = $derived(app.queue.findLast((j) => j.status === "Done")?.title ?? null);
 
   const waitingTitles = $derived(waiting.map((j) => j.title).join(", "));
   // Nothing to report at all — not even a past success to name.
@@ -117,6 +118,14 @@
       <span class="item fail" title={`${job.title} — ${job.detail}`}>
         {job.title} — {job.detail}
         <button class="retry" onclick={() => retry(job.id)}>Retry</button>
+        <button
+          class="retry dismiss"
+          onclick={() => (dismissed = new Set(dismissed).add(job.id))}
+          aria-label={`Dismiss failed job ${job.title}`}
+          title="Dismiss"
+        >
+          ×
+        </button>
       </span>
     {/each}
 
@@ -268,6 +277,10 @@
     color: inherit;
     font: inherit;
     cursor: pointer;
+  }
+
+  .dismiss {
+    margin-left: 4px;
   }
 
   .retry:hover {
