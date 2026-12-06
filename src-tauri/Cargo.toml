@@ -8,7 +8,7 @@ msedge-tts = { path = "vendor/msedge-tts" }
 
 [package]
 name = "clip2pod"
-version = "0.11.2"
+version = "0.12.0"
 description = "Clip2Pod — clipboard text to narrated MP3"
 authors = ["FlocktimusPrime"]
 edition = "2021"
