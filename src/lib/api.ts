@@ -75,8 +75,8 @@ export const lookupAuthorGender = (name: string) =>
 
 export const listAuthors = () => invoke<AuthorEntry[]>("list_authors");
 
-export const upsertAuthorGender = (name: string, gender: AuthorGender) =>
-  invoke<AuthorGender | null>("upsert_author_gender", { name, gender });
+export const updateAuthorGender = (name: string, gender: AuthorGender) =>
+  invoke<void>("update_author_gender", { name, gender });
 
 export const renameAuthor = (oldName: string, newName: string) =>
   invoke<void>("rename_author", { old: oldName, new: newName });

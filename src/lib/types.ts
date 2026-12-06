@@ -77,6 +77,11 @@ export interface JunkMatch {
 export interface AuthorEntry {
   name: string;
   gender: AuthorGender;
+  /** Articles narrated with this author. */
+  uses: number;
+  last_used: string;
+  /** Used once and not for 90 days: offered by "Select stale". */
+  stale: boolean;
 }
 
 export interface ConfigView {

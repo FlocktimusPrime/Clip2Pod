@@ -269,6 +269,8 @@
     try {
       await api.enqueueGenerate(getText(view), meta.title, meta.author, meta.filenameTitle, sourceUrl);
       toast("Queued for narration");
+      // Narrating is what remembers the author, so recheck the indicator.
+      if (meta.author.trim()) savedGenderForAuthor = await api.lookupAuthorGender(meta.author);
     } catch (e) {
       toast(String(e), "error");
     }
@@ -301,20 +303,11 @@
     }
   }
 
-  /** Set the active gender without touching the recognized-authors table —
-   *  used for the automatic pre-fill from a lookup match. */
+  /** Set this article's gender. The recognized-authors table is only
+   *  written when the article is narrated (authors::record_use). */
   async function setGender(g: AuthorGender) {
     if (app.config) app.config.author_gender = g;
     await api.setAuthorGender(g);
-  }
-
-  /** The user manually picked a gender for this article: apply it, and
-   *  remember it for this author going forward (see AuthorGender rules in
-   *  clip2pod-core/src/authors.rs). */
-  async function changeGender(g: AuthorGender) {
-    await setGender(g);
-    const name = meta.author.trim();
-    if (name) savedGenderForAuthor = await api.upsertAuthorGender(name, g);
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -362,7 +355,7 @@
     gender={app.config?.author_gender ?? "Unknown"}
     recognized={savedGenderForAuthor !== null &&
       savedGenderForAuthor === (app.config?.author_gender ?? "Unknown")}
-    ongender={changeGender}
+    ongender={setGender}
   />
 
   <div class="deck">
