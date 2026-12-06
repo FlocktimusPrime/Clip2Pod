@@ -4,6 +4,7 @@
   import type { EditorView } from "@codemirror/view";
   import { onMount } from "svelte";
   import * as api from "$lib/api";
+  import { nextGender, type GenderEvent } from "$lib/authorGender";
   import {
     clearJunkMatch,
     createEditor,
@@ -28,6 +29,8 @@
    *  unrecognized. Drives MetaBar's indicator and the pre-fill on load/edit. */
   let savedGenderForAuthor = $state<AuthorGender | null>(null);
   let authorLookupTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The user picked the gender for the current article (see authorGender.ts). */
+  let genderPicked = false;
 
   /** Origin URL of the current script when it came from fetch/capture. */
   let sourceUrl = $state<string | null>(null);
@@ -43,10 +46,9 @@
   onMount(() => {
     view = createEditor(editorHost);
     // Browser extension posts a page to the capture listener.
-    const unCapture = listen<CapturedArticle>("article-captured", async (e) => {
-      if (e.payload.reset_gender) await setGender("Unknown");
-      applyArticle(e.payload, e.payload.url);
-    });
+    const unCapture = listen<CapturedArticle>("article-captured", (e) =>
+      applyArticle(e.payload, e.payload.url),
+    );
     // Global hotkey / tray: window is shown by Rust, then we paste.
     const unIntake = listen("intake-clipboard", () => pasteClipboard());
     return () => {
@@ -63,8 +65,9 @@
   });
 
   // Recognize the author on load and live as the name field is edited
-  // (debounced so every keystroke doesn't round-trip). A match pre-fills the
-  // gender picker; no match leaves whatever gender is already selected alone.
+  // (debounced so every keystroke doesn't round-trip). A match fills in the
+  // gender and a miss means Unknown, unless the user picked one for this
+  // article (nextGender).
   $effect(() => {
     const name = meta.author;
     clearTimeout(authorLookupTimer);
@@ -74,8 +77,9 @@
     }
     authorLookupTimer = setTimeout(async () => {
       const found = await api.lookupAuthorGender(name);
+      if (meta.author !== name) return; // edited (or a new article) meanwhile
       savedGenderForAuthor = found;
-      if (found) await setGender(found);
+      await applyGender({ kind: "lookup", found });
     }, 300);
   });
 
@@ -106,6 +110,7 @@
     sourceUrl = null;
     resetMeta();
     resetFind();
+    await applyGender({ kind: "article-start" });
   }
 
   const cursorLine = () =>
@@ -268,12 +273,18 @@
   async function generate() {
     try {
       await api.enqueueGenerate(getText(view), meta.title, meta.author, meta.filenameTitle, sourceUrl);
-      toast("Queued for narration");
-      // Narrating is what remembers the author, so recheck the indicator.
-      if (meta.author.trim()) savedGenderForAuthor = await api.lookupAuthorGender(meta.author);
     } catch (e) {
       toast(String(e), "error");
+      return; // keep the article so it can be fixed and queued again
     }
+    toast("Queued for narration");
+    // The job holds its own text and voice, so the editor is free for the next
+    // article.
+    setText(view, "");
+    sourceUrl = null;
+    resetMeta();
+    resetFind();
+    await applyGender({ kind: "narrated" });
   }
 
   function deleteLine() {
@@ -286,6 +297,7 @@
     setText(view, text);
     sourceUrl = url;
     resetMeta();
+    void applyGender({ kind: "article-start" });
     if (title) {
       meta.title = title;
       meta.filenameTitle = title;
@@ -308,6 +320,14 @@
   async function setGender(g: AuthorGender) {
     if (app.config) app.config.author_gender = g;
     await api.setAuthorGender(g);
+  }
+
+  /** Step the gender rule (authorGender.ts) and apply any change. */
+  async function applyGender(event: GenderEvent) {
+    const gender = app.config?.author_gender ?? "Unknown";
+    const next = nextGender({ gender, picked: genderPicked }, event);
+    genderPicked = next.picked;
+    if (next.gender !== gender) await setGender(next.gender);
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -355,7 +375,7 @@
     gender={app.config?.author_gender ?? "Unknown"}
     recognized={savedGenderForAuthor !== null &&
       savedGenderForAuthor === (app.config?.author_gender ?? "Unknown")}
-    ongender={setGender}
+    ongender={(gender) => applyGender({ kind: "pick", gender })}
   />
 
   <div class="deck">

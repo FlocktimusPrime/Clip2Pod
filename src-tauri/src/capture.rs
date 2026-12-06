@@ -85,8 +85,6 @@ struct CapturedArticle {
     author: String,
     text: String,
     url: String,
-    /// True when the text was prepared by the extension rather than extracted here.
-    reset_gender: bool,
 }
 
 fn origin_allowed(origin: Option<&str>) -> bool {
@@ -249,7 +247,6 @@ fn article_for(p: &CapturePayload) -> Result<CapturedArticle, String> {
             author: prep.author.clone(),
             text: prep.text.clone(),
             url: p.url.clone(),
-            reset_gender: true,
         });
     }
     let extracted =
@@ -259,7 +256,6 @@ fn article_for(p: &CapturePayload) -> Result<CapturedArticle, String> {
         author: extracted.author,
         text: extracted.text,
         url: p.url.clone(),
-        reset_gender: false,
     })
 }
 
@@ -437,7 +433,6 @@ mod tests {
             (a.title.as_str(), a.author.as_str(), a.text.as_str()),
             ("T from r/x", "u/op", "body")
         );
-        assert!(a.reset_gender);
     }
 
     #[test]
@@ -482,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn html_path_keeps_reader_gender() {
+    fn html_path_extracts_the_article() {
         let para = "The committee met on Tuesday to discuss the new budget proposal. \
             Members argued for several hours about spending priorities and timelines. \
             In the end they agreed to revisit the question next month after more data arrives. \
@@ -498,7 +493,8 @@ mod tests {
             cookies: None,
         };
         let a = article_for(&p).unwrap();
-        assert!(!a.reset_gender);
+        assert_eq!(a.title, "Budget talks");
+        assert!(a.text.contains("The committee met on Tuesday"));
     }
 
     #[test]
