@@ -43,8 +43,9 @@ pub struct Job {
 }
 
 impl Job {
-    /// The log row for a settled job: title is the output filename once known,
-    /// else the URL. None while the job is still Queued or Processing.
+    /// The log row for a settled job, replacing its Queued row: title is the
+    /// output filename, empty if yt-dlp never announced one. None while the
+    /// job is still Queued or Processing.
     pub fn log_entry(&self) -> Option<LogEntry> {
         let status = match self.status {
             JobStatus::Done => LogStatus::Done,
@@ -55,7 +56,9 @@ impl Job {
         Some(LogEntry {
             timestamp: self.finished.unwrap_or_else(Utc::now),
             status,
-            title: self.filename.clone().unwrap_or_else(|| self.url.clone()),
+            job_id: self.id.clone(),
+            url: self.url.clone(),
+            title: self.filename.clone().unwrap_or_default(),
             detail: self.detail.clone(),
         })
     }
@@ -300,13 +303,15 @@ mod tests {
     }
 
     #[test]
-    fn cleared_job_logs_cancelled_with_url_title() {
+    fn cleared_job_logs_cancelled_with_url_and_no_title() {
         let mut q = Queue::default();
-        q.enqueue("https://youtu.be/a", None).unwrap();
+        let id = q.enqueue("https://youtu.be/a", None).unwrap();
         let row = q.clear_pending()[0].log_entry().unwrap();
         assert!(matches!(row.status, LogStatus::Cancelled));
         assert_eq!(row.detail, "Cancelled");
-        assert_eq!(row.title, "https://youtu.be/a");
+        assert_eq!(row.job_id, id);
+        assert_eq!(row.url, "https://youtu.be/a");
+        assert_eq!(row.title, "");
     }
 
     #[test]
@@ -391,7 +396,8 @@ mod tests {
             .unwrap();
         assert!(matches!(entry.status, LogStatus::Cancelled));
         assert_eq!(entry.detail, "Stopped by user");
-        assert_eq!(entry.title, processing.url); // no filename announced yet
+        assert_eq!(entry.title, ""); // no filename announced yet
+        assert_eq!(entry.url, processing.url);
     }
 
     #[test]
@@ -413,6 +419,8 @@ mod tests {
             .unwrap();
         assert!(matches!(done.status, LogStatus::Done));
         assert_eq!(done.title, "Talk.mp3");
+        assert_eq!(done.job_id, j.id);
+        assert_eq!(done.url, j.url);
 
         let k = q.start_next().unwrap();
         let failed = q
@@ -422,7 +430,8 @@ mod tests {
             .unwrap();
         assert!(matches!(failed.status, LogStatus::Failed));
         assert_eq!(failed.detail, "network down");
-        assert_eq!(failed.title, k.url);
+        assert_eq!(failed.title, "");
+        assert_eq!(failed.url, k.url);
     }
 
     #[test]

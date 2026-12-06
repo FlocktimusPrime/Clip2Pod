@@ -137,9 +137,13 @@ export interface RipJob {
 
 export type RipLogStatus = "Queued" | "Done" | "Failed" | "Cancelled";
 
+/** One row per rip job: Queued at enqueue, replaced in place when it settles. */
 export interface RipLogEntry {
   timestamp: string;
   status: RipLogStatus;
+  job_id: string;
+  url: string;
+  /** Output filename; empty until yt-dlp announces one (show `url`). */
   title: string;
   detail: string;
 }

@@ -135,6 +135,10 @@ export async function initApp() {
     if (job) job.progress = e.payload.progress;
   });
   await listen<RipLogEntry>("rip:log-appended", (e) => app.ripLog.unshift(e.payload));
+  // A job settled: its row replaces the Queued one and moves to the top.
+  await listen<RipLogEntry>("rip:log-updated", (e) => {
+    app.ripLog = [e.payload, ...app.ripLog.filter((r) => r.job_id !== e.payload.job_id)];
+  });
 
   // A capture (extension or hotkey) tells the UI which mode to show.
   await listen<TabName>("switch-tab", (e) => (app.tab = e.payload));

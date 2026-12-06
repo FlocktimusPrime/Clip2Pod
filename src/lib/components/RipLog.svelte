@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { ariaSort, sortIndicator, sortRows, toggleSort, type SortState } from "$lib/sort";
-  import { app } from "$lib/stores.svelte";
+  import { app, toast } from "$lib/stores.svelte";
   import type { RipLogEntry } from "$lib/types";
 
   // Rip tab of the Log dialog. Stays mounted while the Narrate tab shows, so
@@ -11,12 +12,22 @@
   let search = $state("");
   let sort = $state<SortState<Col>>(null);
 
-  const pick = (e: RipLogEntry, key: Col) => (key === "time" ? e.timestamp : e[key]);
+  // A row with no filename yet (queued, or failed early) is known by its URL.
+  const label = (e: RipLogEntry) => e.title || e.url;
 
-  const filtered = $derived(
-    app.ripLog.filter((e) => e.title.toLowerCase().includes(search.trim().toLowerCase())),
-  );
+  const pick = (e: RipLogEntry, key: Col) =>
+    key === "time" ? e.timestamp : key === "title" ? label(e) : e[key];
+
+  const filtered = $derived.by(() => {
+    const q = search.trim().toLowerCase();
+    return app.ripLog.filter(
+      (e) => e.title.toLowerCase().includes(q) || e.url.toLowerCase().includes(q),
+    );
+  });
   const sorted = $derived(sortRows(filtered, sort, pick));
+
+  const open = (url: string) =>
+    openUrl(url).catch((e) => toast(`Couldn't open the link: ${e}`, "error"));
 
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { hour12: false });
 </script>
@@ -24,8 +35,8 @@
 <div class="toolbar">
   <input
     class="field"
-    aria-label="Search Rip log by title"
-    placeholder="Search by title…"
+    aria-label="Search Rip log by title or URL"
+    placeholder="Search by title or URL…"
     bind:value={search}
   />
 </div>
@@ -48,11 +59,16 @@
         <tr>
           <td class="mono">{fmt(entry.timestamp)}</td>
           <td><span class="status" data-status={entry.status}>{entry.status}</span></td>
-          <td class="clip" title={entry.title}>{entry.title}</td>
+          <td class="clip" title={entry.title ? `${entry.title}\n${entry.url}` : entry.url}>
+            {#if entry.title}<span class="line">{entry.title}</span>{/if}
+            <button class="line url" class:main={!entry.title} onclick={() => open(entry.url)}>
+              {entry.url}
+            </button>
+          </td>
           <td class="clip" title={entry.detail}>{entry.detail}</td>
         </tr>
       {:else}
-        <tr><td colspan="4" class="empty">No log entries yet. Finished rips land here.</td></tr>
+        <tr><td colspan="4" class="empty">No log entries yet. Each rip gets a row here when it's queued.</td></tr>
       {/each}
     </tbody>
   </table>
@@ -90,6 +106,35 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .line {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .url {
+    max-width: 100%;
+    font: inherit;
+    font-size: 11px;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .url.main {
+    font-size: inherit;
+    color: inherit;
+  }
+
+  .url:hover {
+    color: var(--accent);
+    text-decoration: underline;
   }
 
   .mono {

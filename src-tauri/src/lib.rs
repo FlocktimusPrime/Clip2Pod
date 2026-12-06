@@ -52,6 +52,8 @@ pub fn run() {
     // RIP mode: its own config/log subdir.
     let rip_config_dir = config_dir.join("rip");
     let rip_config = store::load_json(&rip_config_dir, store::CONFIG_FILE);
+    // Before the worker and capture listener start, so nothing else writes it.
+    mode::Rip::close_orphan_rows(&rip_config_dir);
     let (rip_wake_tx, rip_wake_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // Intake, not generate: surface the window and let the frontend run
@@ -76,6 +78,7 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -92,6 +95,7 @@ pub fn run() {
             settings: Mutex::new(settings),
             authors: Mutex::new(authors),
             queue: Mutex::new(Default::default()),
+            log_lock: Mutex::new(()),
             voices: Mutex::new(cached_voices),
             wake_worker: wake_tx,
             running: Mutex::new(None),
@@ -101,6 +105,7 @@ pub fn run() {
             rip_config_dir,
             rip_config: Mutex::new(rip_config),
             rip_queue: Mutex::new(Default::default()),
+            rip_log_lock: Mutex::new(()),
             rip_wake: rip_wake_tx,
             rip_running: Mutex::new(None),
         })

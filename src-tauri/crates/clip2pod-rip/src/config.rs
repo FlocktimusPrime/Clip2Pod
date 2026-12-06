@@ -23,11 +23,17 @@ pub enum LogStatus {
     Cancelled,
 }
 
+/// One row per rip job: written Queued at enqueue, then replaced in place
+/// (matched by `job_id`) when the job settles.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {
     pub timestamp: DateTime<Utc>,
     pub status: LogStatus,
-    /// Video title once known, otherwise the URL.
+    /// The job this row tracks. Required: a log.json from before one row per
+    /// job fails to parse and so reads as empty, clearing the old rows.
+    pub job_id: String,
+    pub url: String,
+    /// Output filename once yt-dlp announces it, else empty (show `url`).
     pub title: String,
     pub detail: String,
 }
