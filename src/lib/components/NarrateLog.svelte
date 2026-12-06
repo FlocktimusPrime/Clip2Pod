@@ -3,6 +3,7 @@
   import { ariaSort, sortIndicator, sortRows, toggleSort, type SortState } from "$lib/sort";
   import { app, toast } from "$lib/stores.svelte";
   import type { LogEntry } from "$lib/types";
+  import LinkedTitle from "./LinkedTitle.svelte";
 
   // Narrate tab of the Log dialog. Stays mounted while the Rip tab shows, so
   // its search and sort survive switching back.
@@ -49,9 +50,12 @@
   const pick = (e: LogEntry, key: Col) =>
     key === "time" ? e.timestamp : key === "file" ? e.filename : e[key];
 
-  const filtered = $derived(
-    app.log.filter((e) => e.title.toLowerCase().includes(search.trim().toLowerCase())),
-  );
+  const filtered = $derived.by(() => {
+    const q = search.trim().toLowerCase();
+    return app.log.filter(
+      (e) => e.title.toLowerCase().includes(q) || !!e.source_url?.toLowerCase().includes(q),
+    );
+  });
 
   const sorted = $derived(sortRows(filtered, sort, pick));
 
@@ -85,8 +89,8 @@
 <div class="toolbar">
   <input
     class="field"
-    aria-label="Search Narrate log by title"
-    placeholder="Search by title…"
+    aria-label="Search Narrate log by title or URL"
+    placeholder="Search by title or URL…"
     bind:value={search}
   />
 </div>
@@ -109,7 +113,9 @@
         <tr oncontextmenu={(e) => openMenu(e, entry.voice)}>
           <td class="mono">{fmt(entry.timestamp)}</td>
           <td><span class="status" data-status={entry.status}>{entry.status}</span></td>
-          <td class="clip" title={entry.title}>{entry.title}</td>
+          <td class="clip" title={entry.source_url ? `${entry.title}\n${entry.source_url}` : entry.title}>
+            <LinkedTitle title={entry.title} url={entry.source_url} />
+          </td>
           <td class="mono">{entry.voice}</td>
           <td class="clip mono" title={entry.filename}>{entry.filename}</td>
           <td class="clip" title={entry.detail}>{entry.detail}</td>

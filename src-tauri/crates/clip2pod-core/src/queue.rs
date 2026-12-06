@@ -43,6 +43,7 @@ impl Job {
             timestamp: self.finished.unwrap_or_else(Utc::now),
             status,
             title: self.title.clone(),
+            source_url: self.source_url.clone(),
             voice: self.voice.short_name.clone(),
             filename: self.filename.clone(),
             detail: self.detail.clone(),
@@ -295,6 +296,13 @@ mod tests {
         );
         let job = q.jobs().iter().find(|j| j.id == id).unwrap();
         assert_eq!(job.source_url.as_deref(), Some("https://example.com/a"));
+
+        q.start_next().unwrap();
+        let entry = q
+            .finish(&id, JobStatus::Failed, "boom".into())
+            .and_then(|j| j.log_entry())
+            .unwrap();
+        assert_eq!(entry.source_url.as_deref(), Some("https://example.com/a"));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { ariaSort, sortIndicator, sortRows, toggleSort, type SortState } from "$lib/sort";
-  import { app, toast } from "$lib/stores.svelte";
+  import { app } from "$lib/stores.svelte";
   import type { RipLogEntry } from "$lib/types";
+  import LinkedTitle from "./LinkedTitle.svelte";
 
   // Rip tab of the Log dialog. Stays mounted while the Narrate tab shows, so
   // its search and sort survive switching back.
@@ -25,9 +25,6 @@
     );
   });
   const sorted = $derived(sortRows(filtered, sort, pick));
-
-  const open = (url: string) =>
-    openUrl(url).catch((e) => toast(`Couldn't open the link: ${e}`, "error"));
 
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { hour12: false });
 </script>
@@ -60,10 +57,7 @@
           <td class="mono">{fmt(entry.timestamp)}</td>
           <td><span class="status" data-status={entry.status}>{entry.status}</span></td>
           <td class="clip" title={entry.title ? `${entry.title}\n${entry.url}` : entry.url}>
-            {#if entry.title}<span class="line">{entry.title}</span>{/if}
-            <button class="line url" class:main={!entry.title} onclick={() => open(entry.url)}>
-              {entry.url}
-            </button>
+            <LinkedTitle title={entry.title} url={entry.url} />
           </td>
           <td class="clip" title={entry.detail}>{entry.detail}</td>
         </tr>
@@ -106,35 +100,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .line {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .url {
-    max-width: 100%;
-    font: inherit;
-    font-size: 11px;
-    color: var(--muted);
-    background: none;
-    border: none;
-    padding: 0;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .url.main {
-    font-size: inherit;
-    color: inherit;
-  }
-
-  .url:hover {
-    color: var(--accent);
-    text-decoration: underline;
   }
 
   .mono {
