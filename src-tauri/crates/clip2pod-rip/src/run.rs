@@ -79,19 +79,35 @@ pub fn stderr_tail(stderr: impl BufRead) -> Vec<String> {
     tail
 }
 
+/// First line of a failure when yt-dlp wants a login and the run had no
+/// browser cookies: only the extension can send them.
+pub const NEEDS_LOGIN: &str = "Needs your login: rip it from the browser extension.";
+/// First line of a failure when yt-dlp wants a login despite the extension's
+/// cookies: expired, signed out, or rotated by the site.
+pub const LOGIN_FAILED: &str =
+    "Your browser login didn't work: sign in to the site in your browser and rip again.";
+
 /// The error a failed run reports: its stderr tail, minus anything that could
 /// echo a cookie (yt-dlp can print cookie-file lines, values included, on a
-/// parse error); the exit status when nothing is left.
+/// parse error); the exit status when nothing is left. When yt-dlp points at
+/// `--cookies`, its own sign that a login would help, a hint comes first.
 pub fn failure_detail(status: &str, tail: &[String], cookies: Option<&[Cookie]>) -> String {
     let tail = match cookies {
         Some(cookies) => redact_lines(tail, cookies),
         None => tail.to_vec(),
     };
     if tail.is_empty() {
-        format!("yt-dlp exited with {status}")
-    } else {
-        tail.join("\n")
+        return format!("yt-dlp exited with {status}");
     }
+    let text = tail.join("\n");
+    if !text.contains("--cookies") {
+        return text;
+    }
+    let hint = match cookies {
+        Some(c) if !c.is_empty() => LOGIN_FAILED,
+        _ => NEEDS_LOGIN,
+    };
+    format!("{hint}\n{text}")
 }
 
 #[cfg(test)]
@@ -213,5 +229,40 @@ mod tests {
             ),
             "yt-dlp exited with exit code: 1"
         );
+    }
+
+    #[test]
+    fn a_login_request_gets_a_hint_that_depends_on_cookies() {
+        let auth = vec![
+            "ERROR: [Reddit] 1xjetj5: Account authentication is required. Use \
+             --cookies-from-browser or --cookies for the authentication."
+                .to_string(),
+        ];
+        assert_eq!(
+            failure_detail("exit code: 1", &auth, None),
+            format!("{NEEDS_LOGIN}\n{}", auth[0])
+        );
+        // The extension sent nothing for this site: same as no cookies.
+        assert!(failure_detail("exit code: 1", &auth, Some(&[])).starts_with(NEEDS_LOGIN));
+
+        let cookie = Cookie {
+            domain: ".reddit.com".into(),
+            host_only: false,
+            path: "/".into(),
+            secure: true,
+            expiration_date: None,
+            name: "reddit_session".into(),
+            value: "session-value-456".into(),
+        };
+        assert_eq!(
+            failure_detail("exit code: 1", &auth, Some(std::slice::from_ref(&cookie))),
+            format!("{LOGIN_FAILED}\n{}", auth[0])
+        );
+    }
+
+    #[test]
+    fn other_failures_get_no_login_hint() {
+        let tail = vec!["ERROR: Unsupported URL: https://example.com/".to_string()];
+        assert_eq!(failure_detail("exit code: 1", &tail, None), tail[0]);
     }
 }

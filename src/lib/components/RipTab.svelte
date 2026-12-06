@@ -196,10 +196,14 @@
             {/if}
             {#if expanded === job.id && job.detail}
               <pre class="detail">{job.detail}</pre>
-              <p class="fail-hint">
-                An outdated yt-dlp is a common cause — run <code>yt-dlp -U</code>
-                (or reinstall your build) and try again.
-              </p>
+              <!-- yt-dlp citing --cookies means a login problem; the detail
+                   already leads with the sign-in hint, so updating won't help. -->
+              {#if !job.detail.includes("--cookies")}
+                <p class="fail-hint">
+                  An outdated yt-dlp is a common cause — run <code>yt-dlp -U</code>
+                  (or reinstall your build) and try again.
+                </p>
+              {/if}
             {/if}
           </div>
         {/each}
