@@ -51,6 +51,8 @@ export interface LogEntry {
   timestamp: string;
   status: LogStatus;
   title: string;
+  /** Page the article came from; null for pasted text and older rows. */
+  source_url: string | null;
   voice: string;
   filename: string;
   detail: string;

@@ -181,7 +181,10 @@ impl Mode for Narrate {
         None
     }
     fn log_matches(entry: &Self::LogEntry, q: &str) -> bool {
-        entry.title.to_lowercase().contains(q)
+        [Some(&entry.title), entry.source_url.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|f| f.to_lowercase().contains(q))
     }
     fn wake(state: &AppState) {
         let _ = state.wake_worker.send(());

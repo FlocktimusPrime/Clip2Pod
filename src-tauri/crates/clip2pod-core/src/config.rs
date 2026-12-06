@@ -51,6 +51,10 @@ pub struct LogEntry {
     pub timestamp: DateTime<Utc>,
     pub status: LogStatus,
     pub title: String,
+    /// Page the article came from, so a failed narration can be clipped
+    /// again. None for pasted text and for rows logged before it was kept.
+    #[serde(default)]
+    pub source_url: Option<String>,
     pub voice: String,
     pub filename: String,
     pub detail: String,
@@ -91,5 +95,14 @@ mod tests {
     #[test]
     fn default_output_dir_is_the_narrated_feed_folder() {
         assert!(default_output_dir().ends_with("Clip2Pod Feeds/Narrated"));
+    }
+
+    #[test]
+    fn log_rows_without_a_source_url_still_load() {
+        let row: LogEntry = serde_json::from_str(
+            r#"{"timestamp":"2026-01-01T00:00:00Z","status":"Failed","title":"t","voice":"v","filename":"t.mp3","detail":"boom"}"#,
+        )
+        .unwrap();
+        assert!(row.source_url.is_none());
     }
 }
