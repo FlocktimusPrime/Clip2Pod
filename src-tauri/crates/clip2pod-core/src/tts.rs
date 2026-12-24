@@ -175,15 +175,33 @@ fn word_pack(text: &str) -> Vec<String> {
 /// article is exposed to a reset at any chunk boundary. A reconnect
 /// regenerates the token and nearly always succeeds, and re-rendering one
 /// 2500-char chunk is far cheaper than discarding a whole article.
-const CHUNK_ATTEMPTS: u32 = 4;
+const CHUNK_ATTEMPTS: u32 = 6;
 
-/// First backoff step; each later one triples it (400ms, 1.2s, 3.6s).
-const RETRY_BASE_DELAY: Duration = Duration::from_millis(400);
+/// First backoff step; each later one triples it, up to `RETRY_MAX_DELAY`
+/// (0.5s, 1.5s, 4.5s, 13.5s, 15s). About 35s of waiting, enough to outlast a
+/// short bad patch on the service's side.
+const RETRY_BASE_DELAY: Duration = Duration::from_millis(500);
+const RETRY_MAX_DELAY: Duration = Duration::from_secs(15);
+
+/// Longest a backoff goes without looking at `cancel`.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Sleep for `delay`, returning early once `cancel` flips.
+fn sleep_unless_cancelled(delay: Duration, cancel: &AtomicBool) {
+    let start = std::time::Instant::now();
+    while !cancel.load(Ordering::Relaxed) {
+        let left = delay.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(CANCEL_POLL));
+    }
+}
 
 /// Run `attempt` until it yields audio, up to `CHUNK_ATTEMPTS` times, waiting
-/// `base_delay * 3^(n-1)` between tries so a throttling service gets room
-/// rather than a reconnect storm. Returns the last error once the attempts run
-/// out, or `Cancelled` if `cancel` flips while we are backing off. `label`
+/// `base_delay * 3^(n-1)` (capped at `RETRY_MAX_DELAY`) between tries so a
+/// throttling service gets room rather than a reconnect storm. Returns the last
+/// error, naming the chunk, once the attempts run out, or `Cancelled` if `cancel` flips while we are backing off. `label`
 /// names the chunk in the retry notices. Split from the network call so the
 /// loop can be tested without a service: tests inject their own `attempt` and
 /// a zero `base_delay`.
@@ -196,7 +214,8 @@ fn retry_chunk(
     let mut last_err = None;
     for n in 0..CHUNK_ATTEMPTS {
         if n > 0 {
-            std::thread::sleep(base_delay * 3u32.pow(n - 1));
+            let delay = (base_delay * 3u32.pow(n - 1)).min(RETRY_MAX_DELAY);
+            sleep_unless_cancelled(delay, cancel);
             if cancel.load(Ordering::Relaxed) {
                 return Err(TtsError::Cancelled);
             }
@@ -219,7 +238,14 @@ fn retry_chunk(
             }
         }
     }
-    Err(last_err.expect("CHUNK_ATTEMPTS >= 1, so a failed loop always set an error"))
+    Err(
+        match last_err.expect("CHUNK_ATTEMPTS >= 1, so a failed loop always set an error") {
+            TtsError::Service(e) => {
+                TtsError::Service(format!("{label}, {CHUNK_ATTEMPTS} attempts, {e}"))
+            }
+            other => other,
+        },
+    )
 }
 
 /// How long a single socket read may stall before we call the turn dead.
@@ -241,7 +267,8 @@ fn connect_and_synthesize(
     config: &msedge_tts::tts::SpeechConfig,
 ) -> Result<Vec<u8>, TtsError> {
     let mut client =
-        msedge_tts::tts::client::connect().map_err(|e| TtsError::Service(e.to_string()))?;
+        msedge_tts::tts::client::connect()
+            .map_err(|e| TtsError::Service(format!("while connecting: {e}")))?;
     // Timing out mid-TLS-record would desync the session, but every error path
     // here drops the client and reconnects, so there is no session to protect.
     client
@@ -249,7 +276,7 @@ fn connect_and_synthesize(
         .map_err(|e| TtsError::Service(format!("could not set socket read timeout: {e}")))?;
     let audio = client
         .synthesize(chunk, config)
-        .map_err(|e| TtsError::Service(e.to_string()))?;
+        .map_err(|e| TtsError::Service(format!("while receiving audio: {e}")))?;
     if audio.audio_bytes.is_empty() {
         // Treated as retryable: now that text is escaped and chunked before
         // sending, an empty turn is likelier throttling than bad input.
@@ -385,7 +412,22 @@ mod tests {
         .unwrap_err();
         assert_eq!(calls.get(), CHUNK_ATTEMPTS);
         // The surfaced error is the final failure, not the first.
-        assert!(matches!(&err, TtsError::Service(m) if m == "reset 4"), "got {err:?}");
+        let want = format!("chunk 2/8, {CHUNK_ATTEMPTS} attempts, reset {CHUNK_ATTEMPTS}");
+        assert!(matches!(&err, TtsError::Service(m) if *m == want), "got {err:?}");
+    }
+
+    #[test]
+    fn cancel_cuts_a_backoff_short() {
+        let cancel = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            sleep_unless_cancelled(Duration::from_secs(10), &cancel);
+        });
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
